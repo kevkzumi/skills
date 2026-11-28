@@ -2,17 +2,17 @@
 
 This shared contract separates authoring from reviewer execution. Run the linked skill's `scripts/review.py` with Python 3.9+, or this checkout's `scripts/cross-review.py` directly. Resolve symlinks before locating the checkout. Keep the complete fork checkout: shared code and existing `code-review` criteria live outside the beta skill folders. Dependencies are Python's standard library, Git, and the authenticated opposite tool's CLI.
 
-## Begin before editing
+## Begin a review session
 
 ```text
 python3 <entrypoint> begin --repo <project> --session <new-external-directory> --author codex
 ```
 
-Choose a dedicated, initially absent directory outside the project. Record its path and keep using that session for the whole workflow, including fixes. The verified authoring tool determines the reviewer: Codex uses Claude Code; Claude Code uses Codex. Environment markers can detect the author; `--author` is an explicit statement of the verified coordinating tool when markers are absent. Conflicting markers or unsupported contexts block execution. It never selects a same-tool fallback.
+Choose a dedicated, initially absent directory outside the project. Record its path and keep using that session for the whole review of that piece of work, including fixes. For single-work implementation, begin before editing. For spec coordination, begin on the committed issue candidate as described below. The verified authoring tool determines the reviewer: Codex uses Claude Code; Claude Code uses Codex. Environment markers can detect the author; `--author` is an explicit statement of the verified coordinating tool when markers are absent. Conflicting markers or unsupported contexts block execution. It never selects a same-tool fallback.
 
 The reviewer uses its configured default model unless the user requests an override; then add `--reviewer-model <model>` to `begin`. The preference persists across rounds. Requested and resolved model identities are reported separately; unavailable requested models block review.
 
-An existing commit is required. With a clean start, ownership defaults to all implementation changes. For narrower ownership, or any dirty start, repeat `--path <repo-relative-file-or-directory>` for the owned scope. Paths overlapping pre-existing dirty work are rejected. Preserve that work; a later change to an initially dirty path is ambiguous and blocks review. Unrelated paths outside explicit ownership stay outside review and commits. An optional `--baseline <ancestor-commit>` pins the complete integration range. Unresolved merges, submodules, and hidden assume-unchanged or skip-worktree entries are unsupported.
+An existing commit is required. With a clean start, ownership defaults to all implementation changes. For narrower ownership, or any dirty start, repeat `--path <repo-relative-file-or-directory>` for the owned scope. Paths overlapping pre-existing dirty work are rejected. Preserve that work; a later change to an initially dirty path is ambiguous and blocks review. Unrelated paths outside explicit ownership stay outside review and commits. An optional `--baseline <ancestor-commit>` pins the start of the implementation diff. Unresolved merges, submodules, and hidden assume-unchanged or skip-worktree entries are unsupported.
 
 ## Review after validation
 
@@ -76,9 +76,9 @@ Exit 0 and `allowed: true` mean the current implementation still matches a compl
 
 For a single-work final commit, use the returned `scope.commit_paths` as exact arguments to `git --literal-pathspecs add -- <paths>`, recheck `gate`, then `git --literal-pathspecs commit --only -m <message> -- <paths>` without further content edits. This excludes unrelated staged work. An empty `commit_paths` means no final content commit is needed. Do not interpolate raw paths into shell code or use broad staging commands. Any subsequent edits require fresh review within the same round budget.
 
-For spec coordination, intermediate implementation and merge commits are allowed. The shared outcome gates PR readiness, tracker resolution, and reporting the spec complete. A blocker preserves the draft PR, open work, integration branch, and recoverable unfinished work. The coordinator supplies the complete parent spec and issue requirements and reviews the full original integration range after all issues are merged.
+For spec coordination, use one session per issue. After bringing the committed issue branch up to date with the integration tip, run `begin` on its clean worktree with that tip's SHA as `--baseline`. Supply the issue's acceptance criteria as the review scope and the full parent spec as context. Commit fixes before re-review. The session's three-round budget applies to that issue.
 
-The `implement-spec-cross-review` launcher adds `--require-spec` at `begin`, persisting a policy that rejects a missing-parent-spec skip. Direct shared-helper callers can set the same flag. The coordinator owns dependency scheduling, integration status, validation, tracker actions, and safe cleanup; `allowed: true` alone does not establish that every required issue has been integrated. Prepare final commits before final review: a subsequent commit or merge invalidates the inspected revision and requires fresh review within the same budget.
+The `implement-spec-cross-review` launcher adds `--require-spec` at `begin`, persisting a policy that rejects a missing-parent-spec skip. Direct shared-helper callers can set the same flag. Run `gate` before fast-forwarding integration from the pinned baseline to the reviewed issue commit. Keep each session and worktree available through delivery so the coordinator can verify all issue gates, the reviewed commit sequence and final validation. A blocker preserves the draft PR, open work, integration branch and recoverable worktrees.
 
 ## Verification
 

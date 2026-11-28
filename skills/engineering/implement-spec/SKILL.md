@@ -20,23 +20,26 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 ## Steps
 
-1. Read the spec and tickets to understand the task graph.
+1. Read the spec and tickets to understand the task graph. Check that the tickets cover the parent spec's requirements and surface any gaps.
 
-2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
+2. For a new run, create a dedicated integration worktree from the latest `main` by default. Honor an explicit base, and reuse the recorded integration worktree and baseline when resuming a run.
 
-3. Create the integration branch. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
+   - For the default base, fetch with `git fetch --no-tags <remote> refs/heads/main` and pin the commit from `git rev-parse --verify 'FETCH_HEAD^{commit}'`. Use the upstream remote configured for local `main`, falling back to `origin` or the sole remote. For a local-only repo, pin `refs/heads/main` directly. If the remote is ambiguous, the fetch fails, or the base is missing, report the problem before starting implementation.
+   - Use `git worktree add -b <integration-branch> <new-worktree-path> <base-sha>`. Record the branch, path, and starting SHA. Run integration merges and validation there. Keep the invoking checkout and its local edits intact.
+
+3. Optionally use an **exploration subagent** to explore the integration worktree or external documentation for the tickets. Save shared research notes outside the repo and give implementers their path.
 
 4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
    - confirms its worktree is based on the integration branch before starting, and resets onto it if not;
    - calls the Skill tool with `tdd` to build the ticket;
-   - merges the integration branch tip into its own branch before reporting done
+   - commits the ticket implementation and reports its branch and relevant checks.
 
-5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**.
+5. As each ticket finishes, pin the current integration tip and have a **merger subagent** bring the ticket branch up to date, resolve conflicts there, and run relevant checks. Take one ticket through review and merge at a time while other implementers keep building. From the ticket worktree, call the Skill tool with `code-review` using the pinned commit as the fixed point. Give the Standards and Spec reviewers the ticket diff and identify this ticket's acceptance criteria as the requirements. Supply the parent spec for context and keep sibling tickets outside the review scope.
 
-6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
+6. Resolve findings on the ticket branch with a fresh **implementer subagent**. Commit fixes, rerun relevant checks, and review the updated ticket against the same fixed point. Once both axes are clear, have the merger fast-forward the integration branch to the reviewed commit and record the ticket's Standards and Spec outcomes. If the integration tip moved, synchronize and review the updated diff against the new tip before landing. An unresolved finding blocks the ticket and its dependents.
 
-7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. Fix all issues raised by the code review in a single fresh **implementer subagent**.
+7. After the first reviewed merge, open a draft PR if requested or if the tracker closes work through PRs. Mark it as closing the spec and tickets. After each reviewed merge, start newly unblocked tickets. Once all tickets have landed, run the full relevant suite on the integration branch.
 
-8. If a draft PR exists, mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
+8. When validation passes, mark the draft PR ready if one exists. Otherwise, resolve each ticket the way the issue tracker closes work and report the integration branch.
 
-9. Clean up all **implementer subagent** worktrees.
+9. Clean up completed **implementer subagent** worktrees. Keep the integration worktree and report its path and branch.
