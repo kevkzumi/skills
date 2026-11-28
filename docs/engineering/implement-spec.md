@@ -27,7 +27,7 @@ A new run creates a dedicated integration worktree from the freshly fetched `mai
 
 Implementers build ready tickets in parallel with [tdd](https://aihero.dev/skills-tdd). As each ticket finishes, a merger brings its branch up to date with the integration branch and runs the relevant checks. The coordinator sends both reviewers the diff from that integration commit, including any conflict resolutions. **Standards** checks how the code follows the repo's rules. **Spec** checks what the ticket promised.
 
-Once the ticket clears review, the merger fast-forwards the integration branch to the reviewed commit. That merge releases dependent tickets. The full relevant test suite runs on the combined branch before delivery.
+Once the ticket clears review, the merger fast-forwards the integration branch to the reviewed commit. That merge releases dependent tickets. After the full relevant test suite passes, one fresh reviewer checks the combined branch against the parent spec. For example, the endpoint and UI can each meet their issue requirements while disagreeing on what an empty response looks like. The final Spec review traces that flow end to end. A fix goes through issue review, then the combined tests and final Spec review run again.
 
 The tracker decides whether a pull request exists at all. If your tracker closes work through PRs, or you ask for one, the skill opens a draft PR after the first merge and marks it ready at the end. Otherwise the run stops on the integration branch with every ticket resolved the way your tracker closes work, which also works in a local-only repository with a markdown tracker.
 
@@ -73,6 +73,7 @@ A worktree holds only what git tracks. Tests that read gitignored fixtures, loca
 - A ticket starts as soon as its last blocker lands on the integration branch, not when the whole run ends.
 - Every ticket's trace shows `tdd` running, with a failing test before the code.
 - Each ticket has separate Standards and Spec outcomes before its reviewed commit lands.
+- Before delivery, you see one final Spec outcome for the combined commit.
 - The run reports the path and branch of the integration worktree so you can inspect the result.
 
 ## Where it fits

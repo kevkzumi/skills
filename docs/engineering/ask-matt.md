@@ -77,7 +77,7 @@ No. The fork offers two separate beta routes, both using the opposite coding too
 | One piece of work | `implement-cross-review` reviews before the final implementation commit |
 | A parent spec and its issue graph | `implement-spec-cross-review` coordinates ready issues in separate worktrees and runs external Standards and Spec reviews on each issue before it merges |
 
-Both full-spec routes start new runs in a dedicated integration worktree based on the latest `main` by default. The cross-review route requires its parent spec and permits intermediate implementation commits. The ordinary [implement](https://aihero.dev/skills-implement) and [implement-spec](https://aihero.dev/skills-implement-spec) routes keep their existing behavior. The router names the betas with their installation and supported-tool limitations; it does not install or invoke them for you.
+Both full-spec routes start new runs in a dedicated integration worktree based on the latest `main` by default. Each finishes with a Spec review of the combined behavior before delivery. The cross-review route requires its parent spec and permits intermediate implementation commits. The ordinary [implement](https://aihero.dev/skills-implement) and [implement-spec](https://aihero.dev/skills-implement-spec) routes keep their existing behavior. The router names the betas with their installation and supported-tool limitations; it does not install or invoke them for you.
 
 **It told me to edit a SKILL.md.**
 

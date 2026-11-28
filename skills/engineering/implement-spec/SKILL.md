@@ -40,6 +40,10 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 7. After the first reviewed merge, open a draft PR if requested or if the tracker closes work through PRs. Mark it as closing the spec and tickets. After each reviewed merge, start newly unblocked tickets. Once all tickets have landed, run the full relevant suite on the integration branch.
 
-8. When validation passes, mark the draft PR ready if one exists. Otherwise, resolve each ticket the way the issue tracker closes work and report the integration branch.
+8. After the suite passes, start one fresh, read-only **Spec reviewer** in its own context window. Give it the full parent spec, the integration worktree, and the diff from the recorded starting SHA to the final commit. Have it check each parent requirement and trace the main user flows across issue boundaries, including agreement between producers and consumers. Ask for code or test evidence for missing, partial, or incorrect behavior. The final pass covers Spec only.
 
-9. Clean up completed **implementer subagent** worktrees. Keep the integration worktree and report its path and branch.
+9. Route each confirmed gap through the issue workflow in steps 4 to 6 as a scoped fix. Rerun the suite and the final Spec review on the updated integration commit. Record the reviewed SHA and outcome. Hold delivery while validation is incomplete, findings remain open, or the integration tip differs from the reviewed commit.
+
+10. When validation passes, mark the draft PR ready if one exists. Otherwise, resolve each ticket the way the issue tracker closes work and report the integration branch.
+
+11. Clean up completed **implementer subagent** worktrees. Keep the integration worktree and report its path and branch.

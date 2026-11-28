@@ -130,6 +130,66 @@ class SpecHandoffTests(unittest.TestCase):
         self.assertEqual(self.review()['rounds_started'], 2)
         self.land_reviewed_commit()
 
+    def test_final_spec_checks_the_full_range_and_requires_fresh_review_after_a_fix(self):
+        start = self.git('rev-parse', 'HEAD')
+        for name, value in [('a', '2'), ('b', '3')]:
+            self.prepare_review(name, self.start_issue(name), value, 'Supply value ' + value)
+            self.review()
+            self.land_reviewed_commit()
+
+        self.session = self.root / 'final-review'
+        self.spec = self.root / 'parent-spec.md'
+        self.spec.write_text('Publish the sum of values A and B.')
+        final_log = self.root / 'final-log'
+        final_log.mkdir()
+        self.env.update(REVIEW_LOG=str(final_log), EXPECT_PAIR='0', REVIEW_MODE='findings')
+        self.run_cli('begin', '--final-spec', '--baseline', start, '--repo', str(self.repo),
+                     '--session', str(self.session))
+        self.run_cli('review', '--session', str(self.session), '--no-spec-reason', 'No parent', expected=2)
+        first = self.review(expected=2)
+        self.assertEqual(set(first['reviews']), {'spec'})
+        self.assertEqual(first['scope']['paths'], ['issue-a.txt', 'issue-b.txt'])
+        self.assertEqual(first['scope']['baseline'], start)
+        prompt = json.loads((final_log / 'spec.json').read_text())['prompt']
+        self.assertEqual(prompt['spec'], self.spec.read_text())
+        self.assertIn('across issue boundaries', prompt['instructions'])
+        self.run_cli('gate', '--session', str(self.session), expected=2)
+
+        final_session, parent_spec = self.session, self.spec
+        self.env.pop('REVIEW_MODE')
+        self.env.update(REVIEW_LOG=str(self.log), EXPECT_PAIR='1')
+        self.prepare_review('sum', self.start_issue('sum'), '5', 'Publish the combined result')
+        self.assertEqual(set(self.review()['reviews']), {'standards', 'spec'})
+        self.land_reviewed_commit()
+        self.session, self.spec = final_session, parent_spec
+        self.env.update(REVIEW_LOG=str(final_log), EXPECT_PAIR='0')
+        self.assess()
+        second = self.review()
+        self.assertEqual(second['rounds_completed'], 2)
+        self.assertEqual(set(second['reviews']), {'spec'})
+        self.assertFalse((final_log / 'standards.started').exists())
+        self.assertEqual(second['scope']['paths'], ['issue-a.txt', 'issue-b.txt', 'issue-sum.txt'])
+        self.assertEqual(self.run_cli('gate', '--session', str(self.session))['scope']['head'],
+                         self.git('rev-parse', 'HEAD'))
+        self.git('commit', '--allow-empty', '-qm', 'Different integration tip')
+        self.run_cli('gate', '--session', str(self.session), expected=2)
+
+    def test_final_spec_reviews_the_result_even_when_integrated_changes_cancel_out(self):
+        self.use_claude_author()
+        self.env['EXPECT_PAIR'] = '0'
+        start = self.git('rev-parse', 'HEAD')
+        (self.repo / 'existing.txt').write_text('new behavior\n')
+        self.git('commit', '-qam', 'Implement behavior')
+        self.git('revert', '--no-edit', 'HEAD')
+        self.run_cli('begin', '--final-spec', '--baseline', start, '--repo', str(self.repo),
+                     '--session', str(self.session))
+        result = self.review()
+        self.assertEqual(result['scope']['diff'], '')
+        self.assertEqual(result['reviews']['spec']['tool'], 'codex')
+        self.assertFalse((self.log / 'standards.started').exists())
+        capture = json.loads((self.log / 'spec.json').read_text())
+        self.assertEqual(capture['files']['existing.txt'], 'before\n')
+
     def test_failed_issue_review_preserves_commits_and_unfinished_work(self):
         self.prepare_one_issue()
         head = self.git('rev-parse', 'HEAD')

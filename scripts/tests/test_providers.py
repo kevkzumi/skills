@@ -24,7 +24,7 @@ axis = prompt["axis"]
 log = pathlib.Path(os.environ["REVIEW_LOG"])
 (log / (axis + ".started")).write_text(str(os.getpid()))
 deadline = time.monotonic() + 5
-while len(list(log.glob("*.started"))) < 2:
+while os.environ.get("EXPECT_PAIR") == "1" and len(list(log.glob("*.started"))) < 2:
     if time.monotonic() > deadline:
         sys.exit(12)
     time.sleep(.02)

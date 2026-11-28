@@ -103,7 +103,7 @@ def snapshot(session, destination):
     repo = session["repo"]
     state = scoped_state(session)
     diff = git(repo, "diff", "--binary", session["baseline"], state["tree"]).decode("utf-8", "replace")
-    if not diff:
+    if not diff and not session.get("final_spec"):
         raise ValueError("The implementation diff is empty.")
     source = destination / "source"
     source.mkdir()
