@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import runner, scope
+from . import providers, runner, scope
 
 
 LIMIT = 3
@@ -24,6 +24,21 @@ def findings(reviews):
     return [dict(finding, axis=axis, index=index)
             for axis, report in reviews.items()
             for index, finding in enumerate(report.get('findings', []))]
+
+
+def reviews_complete(reports, policy):
+    for axis in providers.AXES:
+        report = reports.get(axis, {})
+        if axis == 'spec' and policy.get('skip_reason'):
+            if (not isinstance(report, dict) or report.get('axis') != axis
+                    or report.get('skipped') is not True or report.get('reason') != policy['skip_reason']):
+                return False
+            continue
+        try:
+            providers.validate_report(report, axis)
+        except ValueError:
+            return False
+    return True
 
 
 def retained_reviews(data, result):
@@ -86,7 +101,7 @@ def assess(directory, assessments):
     expected = {(item['axis'], item['index']) for item in current}
     actual = []
     for item in assessments:
-        if (not isinstance(item, dict) or item.get('axis') not in ('standards', 'spec')
+        if (not isinstance(item, dict) or item.get('axis') not in providers.AXES
                 or type(item.get('index')) is not int or item.get('resolution') not in ('fixed', 'disagree')
                 or not isinstance(item.get('explanation'), str) or not item['explanation'].strip()):
             raise ValueError('Each finding needs a fixed/disagree assessment with an explanation.')
@@ -147,12 +162,12 @@ def review(session, directory, spec, standards, timeout, skip_reason, spec_sourc
         reviewed_scope = scope.snapshot(session, round_dir)
         reports = runner.run(session, reviewed_scope, round_dir, spec, standards, timeout,
                              skip_reason, previous=previous or None)
-        completed = all(report.get('skipped') or report.get('complete') for report in reports.values())
+        completed = reviews_complete(reports, policy)
         data['history'][-1].update(completed=completed, reviews=reports)
         # A failed axis cannot establish that its previous findings were resolved.
-        outstanding = {axis: (report if report.get('complete') or report.get('skipped')
-                              else previous_reviews.get(axis, report))
-                       for axis, report in reports.items()}
+        outstanding = dict(previous_reviews)
+        outstanding.update({axis: report for axis, report in reports.items()
+                            if report.get('complete') or report.get('skipped')})
         data['remaining_findings'] = findings(outstanding)
         allowed = completed and not findings(reports)
         result = {'allowed': bool(allowed), 'scope': reviewed_scope, 'reviews': reports,
@@ -188,6 +203,11 @@ def gate(session, directory):
     result = json.loads((directory / 'result.json').read_text())
     if data.get('terminal'):
         result.update(allowed=False, error=data['terminal'])
+    elif result.get('allowed') and not reviews_complete(result.get('reviews', {}), data['policy']):
+        result.update(allowed=False, error='Completion requires Standards, Spec and Reuse & Simplification reports. '
+                                          'Historical reports remain available. Run fresh review.')
+    elif result.get('allowed') and findings(result['reviews']):
+        result.update(allowed=False, error='Unresolved findings block completion.')
     elif result.get('allowed') and not requirements_unchanged(data['policy']):
         result.update(allowed=False, error='Review requirements changed after review; completion is blocked.')
     elif result.get('allowed') and not scope.unchanged(session, result['scope']):

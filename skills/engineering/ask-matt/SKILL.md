@@ -27,14 +27,14 @@ The route most work travels. You have an idea and want it built.
      - **`/implement-spec`** for the whole spec in one run. It reads the tickets as a **task graph**, runs implementer subagents across the ready **frontier** in parallel, and lands everything in a dedicated integration worktree based on the latest `main` by default. Reach for it when you'd rather orchestrate the build than drive each ticket yourself.
    - **No** → **`/implement`** right here, in the same context window.
 
-   Either way, the code gets built by driving **`/tdd`** (one red-green slice at a time) and closes out with **`/code-review`**, a two-axis review (Standards + Spec) of the diff. With `/implement-spec`, every ticket gets both reviews before its branch lands and its dependents start. A final Spec review checks the combined behavior before delivery. Reach for **`/tdd`** on its own when you just want to build a concrete behaviour test-first without a full spec, and **`/code-review`** on its own whenever you want to review a branch or PR against a fixed point.
+   Either way, the code gets built by driving **`/tdd`** (one red-green slice at a time) and closes out with **`/code-review`**, three independent reviews of the diff (Standards, Spec, and Reuse & Simplification). With `/implement-spec`, every ticket gets all three reviews before its branch lands and its dependents start. A final integrated review checks the combined behavior before delivery. Reach for **`/tdd`** on its own when you just want to build a concrete behaviour test-first without a full spec, and **`/code-review`** on its own whenever you want to review a branch or PR against a fixed point.
 
    When the work goes up as a pull request, **`/pr`** shapes the body: the smallest visual that shows the change, before/after evidence that it works, and a one-way or two-way door call. It's model-invoked, so the agent reaches for it whenever it writes a PR.
 
    **Fork betas for independent external review**, both supporting Codex and Claude Code authors with the opposite tool as reviewer:
 
-   - **`/implement-cross-review`** for one piece of work: Standards and Spec review gate the final implementation commit.
-   - **`/implement-spec-cross-review`** for a parent spec and its issue graph: start from the latest `main` in a dedicated integration worktree, build ready issues in their own worktrees, and use the opposite tool for Standards and Spec review before each issue merges. A final external Spec review checks the combined result against the parent spec.
+   - **`/implement-cross-review`** for one piece of work: all three reviews gate the final implementation commit.
+   - **`/implement-spec-cross-review`** for a parent spec and its issue graph: start from the latest `main` in a dedicated integration worktree, build ready issues in their own worktrees, and use the opposite tool for all three reviews before each issue merges. A final external review checks the combined result against the parent spec.
 
    Both require a local link to this complete fork checkout and are excluded from the promoted plugin. Read the chosen `SKILL.md` for supported contexts and completion gates before recommending it. The ordinary `/implement` and `/implement-spec` flows remain available.
 

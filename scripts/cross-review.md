@@ -28,7 +28,7 @@ Claude disables ordinary inherited customizations, hooks, integrations, permissi
 
 Each process defaults to a 600-second timeout; `--timeout` accepts positive seconds up to 3600. A timeout terminates its process group. Raw inputs, stdout, stderr, and results remain in the session directory. `resolved_models` contains verified CLI metadata when available; an empty list means unknown. Do not infer the resolved model from the requested selection.
 
-The helper reads the existing review criteria at runtime: documented-standard precedence, all twelve Standards smells, tooling exclusions, and the Spec questions. Every report must identify its axis, completeness, consistent verdict, and evidence and references for each finding. Keep Standards and Spec distinct when presenting results. Invalid output, nonzero exits, missing CLIs, authentication/model errors, or timeouts block this workflow and preserve available reports.
+The helper reads the same [reviewer briefs](../skills/engineering/code-review/references) as ordinary code review. The structured axes are `standards`, `spec` and `reuse`. Standards and Reuse & Simplification receive the supplied standards sources. The reuse report identifies affected locations in `reference`, explains the shared responsibility in `description`, cites supporting `evidence`, and records the smallest practical change in `simplification`. Every report must identify its axis, completeness, consistent verdict, and evidence and references for each finding. Keep all three reports distinct when presenting results. Invalid output, nonzero exits, missing CLIs, authentication/model errors, or timeouts block this workflow and preserve available reports.
 
 ## Assess findings and repeat
 
@@ -72,7 +72,7 @@ This preserves the assessments in the resumption audit and sends them to the nex
 python3 <entrypoint> gate --session <directory>
 ```
 
-Exit 0 and `allowed: true` mean the current implementation still matches a completed clean review, with any explicit Spec skip recorded. Exit 2 or `allowed: false` blocks completion. A later failed review revokes an earlier pass. The helper never commits, publishes, or closes issues. Validation and the final action remain the author's responsibility.
+Exit 0 and `allowed: true` mean the current implementation still matches a completed clean review, with any explicit Spec skip recorded. Exit 2 or `allowed: false` blocks completion. A later failed review revokes an earlier pass. Historical two-reviewer and Spec-only reports remain readable in their original round artifacts. The current gate requires all three outcomes. Review an older session again within its remaining budget before relying on it for delivery. The helper never commits, publishes, or closes issues. Validation and the final action remain the author's responsibility.
 
 For a single-work final commit, use the returned `scope.commit_paths` as exact arguments to `git --literal-pathspecs add -- <paths>`, recheck `gate`, then `git --literal-pathspecs commit --only -m <message> -- <paths>` without further content edits. This excludes unrelated staged work. An empty `commit_paths` means no final content commit is needed. Do not interpolate raw paths into shell code or use broad staging commands. Any subsequent edits require fresh review within the same round budget.
 
@@ -80,7 +80,7 @@ For spec coordination, use one session per issue. After bringing the committed i
 
 The `implement-spec-cross-review` launcher adds `--require-spec` at `begin`, persisting a policy that rejects a missing-parent-spec skip. Direct shared-helper callers can set the same flag. Run `gate` before fast-forwarding integration from the pinned baseline to the reviewed issue commit. Keep each session and worktree available through delivery so the coordinator can verify all issue gates, the reviewed commit sequence and final validation. A blocker preserves the draft PR, open work, integration branch and recoverable worktrees.
 
-For final validation of a full spec, begin a separate session in the clean integration worktree with `--final-spec --baseline <original-starting-sha>`. Run `review --session <final-session> --spec <full-parent-spec-file>`. This session always runs one external Spec reviewer over the entire integration range. Its own findings, assessments, round limit and gate apply through delivery. If a fix is needed, review its issue diff first, integrate it, and repeat final validation in the original final session.
+For final validation of a full spec, begin a separate session in the clean integration worktree with `--final-spec --baseline <original-starting-sha>`. Run `review --session <final-session> --spec <full-parent-spec-file> --standards <rules-file>`. Repeat `--standards` for each applicable source. This session runs all three external reviewers over the entire integration range, with the parent spec required. The frozen export includes the integration commit subjects and changed paths to help reviewers trace behavior across issues. Its own findings, assessments, round limit and gate apply through delivery. If a fix is needed, review its issue diff first, integrate it, and repeat final validation in the original final session.
 
 ## Verification
 

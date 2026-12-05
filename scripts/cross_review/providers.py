@@ -4,19 +4,28 @@ import os
 import subprocess
 
 
-REPORT_SCHEMA = {
-    "type": "object", "additionalProperties": False,
-    "properties": {
-        "axis": {"type": "string", "enum": ["standards", "spec"]},
-        "complete": {"type": "boolean"},
-        "verdict": {"type": "string", "enum": ["clean", "findings"]},
-        "findings": {"type": "array", "items": {"type": "object",
-            "additionalProperties": False,
-            "properties": {key: {"type": "string"} for key in
-                           ("severity", "description", "evidence", "reference")},
-            "required": ["severity", "description", "evidence", "reference"]}},
-        "summary": {"type": "string"}},
-    "required": ["axis", "complete", "verdict", "findings", "summary"]}
+AXES = ("standards", "spec", "reuse")
+
+
+def finding_fields(axis):
+    common = ("severity", "description", "evidence", "reference")
+    return (*common, "simplification") if axis == "reuse" else common
+
+
+def report_schema(axis):
+    fields = finding_fields(axis)
+    return {
+        "type": "object", "additionalProperties": False,
+        "properties": {
+            "axis": {"type": "string", "enum": [axis]},
+            "complete": {"type": "boolean"},
+            "verdict": {"type": "string", "enum": ["clean", "findings"]},
+            "findings": {"type": "array", "items": {
+                "type": "object", "additionalProperties": False,
+                "properties": {key: {"type": "string"} for key in fields},
+                "required": list(fields)}},
+            "summary": {"type": "string"}},
+        "required": ["axis", "complete", "verdict", "findings", "summary"]}
 
 
 def author_context(explicit=None):
@@ -56,7 +65,7 @@ def command(author, directory=None, axis=None, model=None, timeout=30):
         for server in servers:
             flags.extend(["-c", "mcp_servers." + json.dumps(server["name"]) + ".enabled=false"])
         schema = directory / (axis + "-schema.json")
-        schema.write_text(json.dumps(REPORT_SCHEMA))
+        schema.write_text(json.dumps(report_schema(axis)))
         result = ["codex", "-a", "never", *flags, "exec", "-C", str(directory), "-s", "read-only",
                   "--ephemeral", "--skip-git-repo-check", "--json", "--output-schema", str(schema),
                   "--output-last-message", str(directory / (axis + "-last-message.json"))]
@@ -70,10 +79,26 @@ def command(author, directory=None, axis=None, model=None, timeout=30):
               "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
               "--settings", '{"disableAllHooks":true}', "--disable-slash-commands",
               "--permission-mode", "dontAsk", "--permission-prompts", "none",
-              "--output-format", "json", "--json-schema", json.dumps(REPORT_SCHEMA)]
+              "--output-format", "json", "--json-schema", json.dumps(report_schema(axis))]
     if model is not None:
         result.extend(["--model", model])
     return result
+
+
+def validate_report(report, axis):
+    if (not isinstance(report, dict) or report.get("axis") != axis
+            or report.get("complete") is not True or report.get("skipped")
+            or not isinstance(report.get("summary"), str) or not report["summary"].strip()
+            or not isinstance(report.get("findings"), list)):
+        raise ValueError("Missing or incomplete structured review report.")
+    for finding in report["findings"]:
+        if not isinstance(finding, dict) or any(
+                not isinstance(finding.get(key), str) or not finding[key].strip()
+                for key in finding_fields(axis)):
+            raise ValueError("A finding is missing a required field for the assigned reviewer.")
+    expected_verdict = "findings" if report["findings"] else "clean"
+    if report.get("verdict") != expected_verdict:
+        raise ValueError("Review verdict is missing or contradicts its findings.")
 
 
 def parse(stdout, axis, author="codex", directory=None, model=None):
@@ -97,19 +122,7 @@ def parse(stdout, axis, author="codex", directory=None, model=None):
         if isinstance(usage, dict):
             resolved_models = [name for name in usage if isinstance(name, str) and name.strip()]
         tool = "claude"
-    if (not isinstance(report, dict) or report.get("axis") != axis
-            or report.get("complete") is not True
-            or not isinstance(report.get("summary"), str) or not report["summary"].strip()
-            or not isinstance(report.get("findings"), list)):
-        raise ValueError("Missing or incomplete structured review report.")
-    for finding in report["findings"]:
-        if not isinstance(finding, dict) or any(
-                not isinstance(finding.get(key), str) or not finding[key].strip()
-                for key in ("severity", "description", "evidence", "reference")):
-            raise ValueError("A finding is missing its severity, evidence, or reference.")
-    expected_verdict = "findings" if report["findings"] else "clean"
-    if report.get("verdict") != expected_verdict:
-        raise ValueError("Review verdict is missing or contradicts its findings.")
+    validate_report(report, axis)
     report.update(tool=tool, requested_model=model if model is not None else "configured default",
                   resolved_models=resolved_models, model_identity="verified" if resolved_models else "unknown")
     return report

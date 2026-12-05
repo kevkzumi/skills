@@ -24,7 +24,7 @@ axis = prompt["axis"]
 log = pathlib.Path(os.environ["REVIEW_LOG"])
 (log / (axis + ".started")).write_text(str(os.getpid()))
 deadline = time.monotonic() + 5
-while os.environ.get("EXPECT_PAIR") == "1" and len(list(log.glob("*.started"))) < 2:
+while os.environ.get("EXPECT_THREE") == "1" and len(list(log.glob("*.started"))) < 3:
     if time.monotonic() > deadline:
         sys.exit(12)
     time.sleep(.02)
@@ -70,13 +70,13 @@ class ProviderHandoffTests(unittest.TestCase):
         cli.write_text(CODEX_STAND_IN)
         cli.chmod(0o755)
 
-    def test_claude_author_receives_two_independent_codex_reviews_with_read_only_capabilities(self):
+    def test_claude_author_receives_three_independent_codex_reviews_with_read_only_capabilities(self):
         self.use_claude_author()
         self.begin()
         (self.repo / "existing.txt").write_text("implementation\n")
         result = self.review()
         self.assertTrue(result["allowed"])
-        for axis in ("standards", "spec"):
+        for axis in ("standards", "spec", "reuse"):
             report = result["reviews"][axis]
             self.assertEqual(report["tool"], "codex")
             self.assertEqual(report["requested_model"], "configured default")
@@ -94,7 +94,7 @@ class ProviderHandoffTests(unittest.TestCase):
             for integration in ("hooks", "plugins", "apps", "multi_agent", "browser_use", "computer_use", "image_generation"):
                 self.assertIn(integration, disabled)
             self.assertIn('mcp_servers."external.server\\"name".enabled=false', args)
-        self.assertNotEqual((self.log / "standards.started").read_text(), (self.log / "spec.started").read_text())
+        self.assertEqual(len({p.read_text() for p in self.log.glob("*.started")}), 3)
         self.assertTrue(self.run_cli("gate", "--session", str(self.session))["allowed"])
         self.assertEqual(self.git("log", "-1", "--format=%s"), "baseline")
 
@@ -109,7 +109,7 @@ class ProviderHandoffTests(unittest.TestCase):
                              "--reviewer-model", model)
                 (self.repo / "existing.txt").write_text("implementation\n")
                 result = self.review()
-                for axis in ("standards", "spec"):
+                for axis in ("standards", "spec", "reuse"):
                     report = result["reviews"][axis]
                     self.assertEqual(report["tool"], tool)
                     self.assertEqual(report["requested_model"], model)

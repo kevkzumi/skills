@@ -25,9 +25,9 @@ You invoke this by typing `/implement-spec`, and the agent won't reach for it on
 
 A new run creates a dedicated integration worktree from the freshly fetched `main`. In a local-only repo it uses local `main`. You can name another base explicitly. Your current checkout stays available for your own work, even if you started the skill on a feature branch with uncommitted edits. A resumed run uses its existing integration worktree.
 
-Implementers build ready tickets in parallel with [tdd](https://aihero.dev/skills-tdd). As each ticket finishes, a merger brings its branch up to date with the integration branch and runs the relevant checks. The coordinator sends both reviewers the diff from that integration commit, including any conflict resolutions. **Standards** checks how the code follows the repo's rules. **Spec** checks what the ticket promised.
+Implementers build ready tickets in parallel with [tdd](https://aihero.dev/skills-tdd). Before adding a business rule, UI interaction or test helper, each implementer inspects the closest workflow and its tests. As each ticket finishes, a merger brings its branch up to date with the integration branch and runs the relevant checks. The coordinator sends all three reviewers the diff from that integration commit, including any conflict resolutions. **Standards** checks how the code follows the repo's rules. **Spec** checks what the ticket promised. **Reuse & Simplification** compares the change with nearby implementations and tests, including unchanged files.
 
-Once the ticket clears review, the merger fast-forwards the integration branch to the reviewed commit. That merge releases dependent tickets. After the full relevant test suite passes, one fresh reviewer checks the combined branch against the parent spec. For example, the endpoint and UI can each meet their issue requirements while disagreeing on what an empty response looks like. The final Spec review traces that flow end to end. A fix goes through issue review, then the combined tests and final Spec review run again.
+Once the ticket clears review, the merger fast-forwards the integration branch to the reviewed commit. That merge releases dependent tickets. After the full relevant test suite passes, three fresh reviewers check the combined branch. The reuse reviewer compares behavior introduced by separate tickets. For example, the endpoint and UI can each meet their issue requirements while disagreeing on what an empty response looks like. The final Spec reviewer traces that flow end to end. A fix goes through issue review, then the combined tests and all three final reviews run again.
 
 The tracker decides whether a pull request exists at all. If your tracker closes work through PRs, or you ask for one, the skill opens a draft PR after the first merge and marks it ready at the end. Otherwise the run stops on the integration branch with every ticket resolved the way your tracker closes work, which also works in a local-only repository with a markdown tracker.
 
@@ -37,7 +37,7 @@ Implementers talk to the orchestrator through [context pointers](https://www.aih
 
 **How is this different from running `/implement` on each ticket myself?**
 
-This is the question the skill exists to answer. Before it shipped, people kept building their own versions, and one user described the need: they wanted "subagents implement the tickets" instead of having "to individually create new session and tell them to implement a ticket one by one, when a spec may contain over 5 tickets." With `implement` you are the dispatcher: one [session](https://www.aihero.dev/ai-coding-dictionary/session) per ticket, clearing in between, and keeping track yourself of which tickets are unblocked. `implement-spec` hands that job to one orchestrating session. You can follow the two review outcomes as each ticket lands. To start a run, clear the context and type `/implement-spec` with a pointer to the spec (an issue number or a file path). For a small change with no real graph, skip it and use `implement` directly.
+This is the question the skill exists to answer. Before it shipped, people kept building their own versions, and one user described the need: they wanted "subagents implement the tickets" instead of having "to individually create new session and tell them to implement a ticket one by one, when a spec may contain over 5 tickets." With `implement` you are the dispatcher: one [session](https://www.aihero.dev/ai-coding-dictionary/session) per ticket, clearing in between, and keeping track yourself of which tickets are unblocked. `implement-spec` hands that job to one orchestrating session. You can follow the three review outcomes as each ticket lands. To start a run, clear the context and type `/implement-spec` with a pointer to the spec (an issue number or a file path). For a small change with no real graph, skip it and use `implement` directly.
 
 **Does it need GitHub? I want it to stop at the branch.**
 
@@ -72,8 +72,8 @@ A worktree holds only what git tracks. Tests that read gitignored fixtures, loca
 - Several implementers are running at once whenever the graph allows, not one after another.
 - A ticket starts as soon as its last blocker lands on the integration branch, not when the whole run ends.
 - Every ticket's trace shows `tdd` running, with a failing test before the code.
-- Each ticket has separate Standards and Spec outcomes before its reviewed commit lands.
-- Before delivery, you see one final Spec outcome for the combined commit.
+- Each ticket has separate Standards, Spec, and Reuse & Simplification outcomes before its reviewed commit lands.
+- Before delivery, you see three final outcomes for the combined commit.
 - The run reports the path and branch of the integration worktree so you can inspect the result.
 
 ## Where it fits

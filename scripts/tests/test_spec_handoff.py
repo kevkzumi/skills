@@ -28,7 +28,7 @@ class SpecHandoffTests(unittest.TestCase):
     def test_full_spec_cannot_complete_with_a_missing_parent_spec(self):
         self.begin()
         (self.repo / 'existing.txt').write_text('implementation\n')
-        self.env['EXPECT_PAIR'] = '0'
+        self.env['EXPECT_THREE'] = '0'
         result = self.run_cli('review', '--session', str(self.session), '--no-spec-reason',
                               'No parent spec was found', expected=2)
         self.assertIn('parent spec', result['error'])
@@ -77,7 +77,7 @@ class SpecHandoffTests(unittest.TestCase):
         for (name, worktree), value in zip(ready, ('2', '3')):
             self.prepare_review(name, worktree, value, 'Supply value ' + value)
             result = self.review()
-            for axis in ('standards', 'spec'):
+            for axis in ('standards', 'spec', 'reuse'):
                 self.assertEqual(result['reviews'][axis]['verdict'], 'clean')
             self.assertEqual(result['scope']['paths'], ['issue-' + name + '.txt'])
             self.assertEqual(result['scope']['baseline'], self.baseline)
@@ -92,7 +92,7 @@ class SpecHandoffTests(unittest.TestCase):
         first = self.review(expected=2)
         self.assertEqual(first['scope']['baseline'], self.baseline)
         self.assertEqual(set(first['scope']['paths']), {'issue-c.txt'})
-        captures = [json.loads((self.log / (axis + '.json')).read_text()) for axis in ('standards', 'spec')]
+        captures = [json.loads((self.log / (axis + '.json')).read_text()) for axis in ('standards', 'spec', 'reuse')]
         self.assertEqual(captures[0]['prompt']['scope'], captures[1]['prompt']['scope'])
         self.assertEqual(captures[1]['prompt']['spec'], self.spec.read_text())
         self.assertNotIn('user-notes.txt', captures[1]['files'])
@@ -142,32 +142,41 @@ class SpecHandoffTests(unittest.TestCase):
         self.spec.write_text('Publish the sum of values A and B.')
         final_log = self.root / 'final-log'
         final_log.mkdir()
-        self.env.update(REVIEW_LOG=str(final_log), EXPECT_PAIR='0', REVIEW_MODE='findings')
+        self.env.update(REVIEW_LOG=str(final_log), REVIEW_MODE='findings')
         self.run_cli('begin', '--final-spec', '--baseline', start, '--repo', str(self.repo),
                      '--session', str(self.session))
         self.run_cli('review', '--session', str(self.session), '--no-spec-reason', 'No parent', expected=2)
-        first = self.review(expected=2)
-        self.assertEqual(set(first['reviews']), {'spec'})
+        standards = self.root / 'standards.md'
+        standards.write_text('Reuse established workflow helpers.')
+        first = self.review('--standards', str(standards), expected=2)
+        self.assertEqual(set(first['reviews']), {'standards', 'spec', 'reuse'})
         self.assertEqual(first['scope']['paths'], ['issue-a.txt', 'issue-b.txt'])
         self.assertEqual(first['scope']['baseline'], start)
         prompt = json.loads((final_log / 'spec.json').read_text())['prompt']
         self.assertEqual(prompt['spec'], self.spec.read_text())
-        self.assertIn('across issue boundaries', prompt['instructions'])
+        self.assertEqual(prompt['review_scope'], 'integrated feature')
+        self.assertIn('across issue boundaries', prompt['criteria'])
+        reuse = json.loads((final_log / 'reuse.json').read_text())['prompt']
+        self.assertEqual(reuse['standards'][0]['contents'], standards.read_text())
+        history = (Path(first['artifacts']) / reuse['scope']['history_file']).read_text()
+        for name in ('a', 'b'):
+            self.assertIn('Implement issue ' + name, history)
+            self.assertIn('issue-' + name + '.txt', history)
         self.run_cli('gate', '--session', str(self.session), expected=2)
 
         final_session, parent_spec = self.session, self.spec
         self.env.pop('REVIEW_MODE')
-        self.env.update(REVIEW_LOG=str(self.log), EXPECT_PAIR='1')
+        self.env['REVIEW_LOG'] = str(self.log)
         self.prepare_review('sum', self.start_issue('sum'), '5', 'Publish the combined result')
-        self.assertEqual(set(self.review()['reviews']), {'standards', 'spec'})
+        self.assertEqual(set(self.review()['reviews']), {'standards', 'spec', 'reuse'})
         self.land_reviewed_commit()
         self.session, self.spec = final_session, parent_spec
-        self.env.update(REVIEW_LOG=str(final_log), EXPECT_PAIR='0')
+        self.env['REVIEW_LOG'] = str(final_log)
         self.assess()
-        second = self.review()
+        second = self.review('--standards', str(standards))
         self.assertEqual(second['rounds_completed'], 2)
-        self.assertEqual(set(second['reviews']), {'spec'})
-        self.assertFalse((final_log / 'standards.started').exists())
+        self.assertEqual(set(second['reviews']), {'standards', 'spec', 'reuse'})
+        self.assertTrue((final_log / 'reuse.started').exists())
         self.assertEqual(second['scope']['paths'], ['issue-a.txt', 'issue-b.txt', 'issue-sum.txt'])
         self.assertEqual(self.run_cli('gate', '--session', str(self.session))['scope']['head'],
                          self.git('rev-parse', 'HEAD'))
@@ -176,7 +185,7 @@ class SpecHandoffTests(unittest.TestCase):
 
     def test_final_spec_reviews_the_result_even_when_integrated_changes_cancel_out(self):
         self.use_claude_author()
-        self.env['EXPECT_PAIR'] = '0'
+        self.env['EXPECT_THREE'] = '0'
         start = self.git('rev-parse', 'HEAD')
         (self.repo / 'existing.txt').write_text('new behavior\n')
         self.git('commit', '-qam', 'Implement behavior')
@@ -186,7 +195,7 @@ class SpecHandoffTests(unittest.TestCase):
         result = self.review()
         self.assertEqual(result['scope']['diff'], '')
         self.assertEqual(result['reviews']['spec']['tool'], 'codex')
-        self.assertFalse((self.log / 'standards.started').exists())
+        self.assertEqual(result['reviews']['reuse']['tool'], 'codex')
         capture = json.loads((self.log / 'spec.json').read_text())
         self.assertEqual(capture['files']['existing.txt'], 'before\n')
 
@@ -233,7 +242,7 @@ class SpecHandoffTests(unittest.TestCase):
         self.run_cli('gate', '--session', str(self.session), expected=2)
         self.assertEqual((self.candidate / 'issue-c.txt').read_text(), 'author revision 3\n')
 
-    def test_issue_change_during_review_invalidates_both_frozen_reports(self):
+    def test_issue_change_during_review_invalidates_all_frozen_reports(self):
         self.prepare_one_issue()
         cli = self.bin / 'claude'
         cli.write_text(fixture.STAND_IN.replace('mode = os.environ.get("REVIEW_MODE")',
@@ -242,7 +251,7 @@ class SpecHandoffTests(unittest.TestCase):
         self.env['LIVE_FILE'] = str(self.candidate / 'issue-c.txt')
         first = self.review(expected=2)
         self.assertIn('stale', first['error'])
-        for axis in ('standards', 'spec'):
+        for axis in ('standards', 'spec', 'reuse'):
             capture = json.loads((self.log / (axis + '.json')).read_text())
             self.assertEqual(capture['files']['issue-c.txt'], '4\n')
             self.assertEqual(capture['prompt']['scope']['baseline'], self.baseline)
@@ -257,7 +266,7 @@ class SpecHandoffTests(unittest.TestCase):
         self.use_claude_author()
         self.prepare_one_issue()
         result = self.review()
-        for axis in ('standards', 'spec'):
+        for axis in ('standards', 'spec', 'reuse'):
             self.assertEqual(result['reviews'][axis]['tool'], 'codex')
             capture = json.loads((self.log / (axis + '.json')).read_text())
             self.assertEqual(set(capture['prompt']['scope']['paths']),
