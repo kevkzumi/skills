@@ -24,17 +24,17 @@ The route most work travels. You have an idea and want it built.
 3. **Branch: is this a multi-session build?**
    - **Yes** → **`/to-spec`** (turn the thread into a spec), then **`/to-tickets`** to split it into tracer-bullet tickets, each declaring its **blocking edges**. Then work the tickets one of two ways:
      - **`/implement`** per ticket, **`/clear`ing context between each one**. On a local tracker that's one file per ticket under `.scratch/<feature>/issues/`, worked blockers-first by hand; on a real tracker the edges become native blocking links, so any ticket whose blockers are done can be grabbed. Each ticket is self-contained, so the last one's context is disposable.
-     - **`/implement-spec`** for the whole spec in one run. It reads the tickets as a **task graph**, runs implementer subagents across the ready **frontier** in parallel, and lands everything on one **integration branch**. Reach for it when you'd rather orchestrate the build than drive each ticket yourself.
+     - **`/implement-spec`** for the whole spec in one run. It reads the tickets as a **task graph**, runs implementer subagents across the ready **frontier** in parallel, and lands everything in a dedicated integration worktree based on the latest `main` by default. Reach for it when you'd rather orchestrate the build than drive each ticket yourself.
    - **No** → **`/implement`** right here, in the same context window.
 
-   Either way, the code gets built by driving **`/tdd`** (one red-green slice at a time) and closes out with **`/code-review`**, a two-axis review (Standards + Spec) of the diff. `/implement` runs both per ticket; `/implement-spec`'s implementers each drive `/tdd`, and it runs one `/code-review` over the integration branch. Reach for **`/tdd`** on its own when you just want to build a concrete behaviour test-first without a full spec, and **`/code-review`** on its own whenever you want to review a branch or PR against a fixed point.
+   Either way, the code gets built by driving **`/tdd`** (one red-green slice at a time) and closes out with **`/code-review`**, three independent reviews of the diff (Standards, Spec, and Reuse & Simplification). With `/implement-spec`, every ticket gets all three reviews before its branch lands and its dependents start. A final integrated review checks the combined behavior before delivery. Reach for **`/tdd`** on its own when you just want to build a concrete behaviour test-first without a full spec, and **`/code-review`** on its own whenever you want to review a branch or PR against a fixed point.
 
    When the work goes up as a pull request, **`/pr`** shapes the body: the smallest visual that shows the change, before/after evidence that it works, and a one-way or two-way door call. It's model-invoked, so the agent reaches for it whenever it writes a PR.
 
    **Fork betas for independent external review**, both supporting Codex and Claude Code authors with the opposite tool as reviewer:
 
-   - **`/implement-cross-review`** for one piece of work: Standards and Spec review gate the final implementation commit.
-   - **`/implement-spec-cross-review`** for a parent spec and its issue graph: coordinate ready issues in separate worktrees, then review the complete integration before PR readiness, tracker resolution, or reporting completion. Intermediate implementation commits are allowed; the parent spec is required.
+   - **`/implement-cross-review`** for one piece of work: all three reviews gate the final implementation commit.
+   - **`/implement-spec-cross-review`** for a parent spec and its issue graph: start from the latest `main` in a dedicated integration worktree, build ready issues in their own worktrees, and use the opposite tool for all three reviews before each issue merges. A final external review checks the combined result against the parent spec.
 
    Both require a local link to this complete fork checkout and are excluded from the promoted plugin. Read the chosen `SKILL.md` for supported contexts and completion gates before recommending it. The ordinary `/implement` and `/implement-spec` flows remain available.
 

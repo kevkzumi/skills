@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 
-ENTRY = Path(__file__).resolve().parents[1] / "cross-review.py"
+ENTRY = Path(__file__).resolve().parents[2] / "skills/in-progress/implement-cross-review/scripts/review.py"
 STAND_IN = r'''#!/usr/bin/env python3
 import hashlib, json, os, pathlib, sys, time
 transport = sys.stdin.read()
@@ -19,9 +19,9 @@ prompt = json.loads(transport)
 axis = prompt["axis"]
 log = pathlib.Path(os.environ["REVIEW_LOG"])
 (log / (axis + ".started")).write_text(str(os.getpid()))
-if os.environ.get("EXPECT_PAIR") == "1":
+if os.environ.get("EXPECT_THREE") == "1":
     deadline = time.monotonic() + 5
-    while len(list(log.glob("*.started"))) < 2:
+    while len(list(log.glob("*.started"))) < 3:
         if time.monotonic() > deadline:
             sys.exit(12)
         time.sleep(.02)
@@ -37,6 +37,25 @@ report = {"axis": axis, "complete": True, "verdict": "clean", "findings": [], "s
 if mode == "findings" and axis == "spec":
     report.update(verdict="findings", findings=[{"severity": "material", "description": "Missing feature",
         "evidence": "existing.txt:1", "reference": "Spec requires the requested feature"}])
+if mode == "counterpart" and axis == "reuse":
+    source = pathlib.Path(prompt["scope"]["source"])
+    existing = (source / "weighing.py").read_text()
+    added = (source / "processing.py").read_text()
+    if "advance_row()" in existing and "advance_row()" in added:
+        report.update(verdict="findings", findings=[{
+            "severity": "material", "description": "Both tables advance the row on Enter.",
+            "reference": "processing.py:1 and weighing.py:1", "evidence": "Both call advance_row on Enter.",
+            "simplification": "Use the existing keyboard handler for both tables."
+        }])
+if axis == "reuse" and mode == "reuse-incomplete":
+    report["complete"] = False
+if axis == "reuse" and mode == "reuse-failure":
+    sys.exit(1)
+if axis == "reuse" and mode == "missing-simplification":
+    report.update(verdict="findings", findings=[{
+        "severity": "material", "description": "Both tables advance the same row.",
+        "reference": "weighing.py:1 and processing.py:1", "evidence": "Both advance on Enter."
+    }])
 if mode == "contradiction":
     report["verdict"] = "findings"
 if mode == "incomplete":
@@ -73,7 +92,7 @@ class HandoffTests(unittest.TestCase):
         cli.write_text(STAND_IN)
         cli.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
-                        CODEX_THREAD_ID="test-author", REVIEW_LOG=str(self.log), EXPECT_PAIR="1")
+                        CODEX_THREAD_ID="test-author", REVIEW_LOG=str(self.log), EXPECT_THREE="1")
         self.env.pop("CLAUDECODE", None)
         self.git("init", "-q")
         self.git("config", "user.email", "test@example.test")
@@ -113,9 +132,9 @@ class HandoffTests(unittest.TestCase):
         status = self.git("status", "--porcelain")
         result = self.review()
         self.assertTrue(result["allowed"])
-        captures = [json.loads((self.log / (a + ".json")).read_text()) for a in ("standards", "spec")]
+        captures = [json.loads((self.log / (a + ".json")).read_text()) for a in ("standards", "spec", "reuse")]
         self.assertEqual(captures[0]["prompt"]["scope"], captures[1]["prompt"]["scope"])
-        self.assertNotEqual((self.log / "standards.started").read_text(), (self.log / "spec.started").read_text())
+        self.assertEqual(len({p.read_text() for p in self.log.glob("*.started")}), 3)
         for capture in captures:
             self.assertEqual(capture["files"], {"existing.txt": "unstaged implementation\n",
                 "committed.txt": "committed implementation\n", "staged.txt": "staged implementation\n",
@@ -127,7 +146,9 @@ class HandoffTests(unittest.TestCase):
             self.assertNotIn("--model", args)
         self.assertIn("Mysterious Name", captures[0]["prompt"]["criteria"])
         self.assertIn("Refused Bequest", captures[0]["prompt"]["criteria"])
+        self.assertEqual(captures[0]["prompt"]["scope"], captures[2]["prompt"]["scope"])
         self.assertIn("$(touch injected)", captures[1]["prompt"]["spec"])
+        self.assertEqual(len({capture["prompt"]["criteria"] for capture in captures}), 3)
         self.assertEqual(result["reviews"]["spec"]["resolved_models"], ["stand-in-model"])
         self.assertTrue(self.run_cli("gate", "--session", str(self.session))["allowed"])
         self.assertEqual(status, self.git("status", "--porcelain"))
@@ -145,7 +166,7 @@ class HandoffTests(unittest.TestCase):
         self.assertIn("+first evidence line", patch.decode())
         self.assertIn("+last evidence line", patch.decode())
         self.assertEqual((Path(result["artifacts"]) / "source/large-evidence.md").read_text(), contents)
-        for axis in ("standards", "spec"):
+        for axis in ("standards", "spec", "reuse"):
             capture = json.loads((self.log / (axis + ".json")).read_text())
             self.assertLess(capture["stdin_bytes"], 100000)
             self.assertNotIn("diff", capture["prompt"]["scope"])
@@ -181,12 +202,13 @@ class HandoffTests(unittest.TestCase):
     def test_a_user_confirmed_missing_spec_is_skipped_and_later_edits_revoke_the_gate(self):
         self.begin()
         (self.repo / "existing.txt").write_text("implementation\n")
-        self.env["EXPECT_PAIR"] = "0"
+        self.env["EXPECT_THREE"] = "0"
         result = self.run_cli("review", "--session", str(self.session), "--no-spec-reason",
                               "User confirmed no spec exists")
         self.assertTrue(result["allowed"])
         self.assertTrue(result["reviews"]["spec"]["skipped"])
         self.assertFalse((self.log / "spec.started").exists())
+        self.assertTrue(result["reviews"]["reuse"]["complete"])
         (self.repo / "existing.txt").write_text("changed after review\n")
         self.assertFalse(self.run_cli("gate", "--session", str(self.session), expected=2)["allowed"])
 

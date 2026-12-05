@@ -33,7 +33,7 @@ class ScopeTests(unittest.TestCase):
             self.assertIn(name, patch)
         for text in ("other staged", "other unstaged", "other new"):
             self.assertNotIn(text, patch)
-        captures = [json.loads((self.log / (a + ".json")).read_text()) for a in ("standards", "spec")]
+        captures = [json.loads((self.log / (a + ".json")).read_text()) for a in ("standards", "spec", "reuse")]
         self.assertEqual(captures[0]["prompt"]["scope"], captures[1]["prompt"]["scope"])
         source = Path(reviewed["artifacts"]) / "source"
         self.assertEqual((source / "existing.txt").read_text(), "before\n")
@@ -91,8 +91,8 @@ class ScopeTests(unittest.TestCase):
         self.env["LIVE_FILE"] = str(self.repo / "existing.txt")
         result = self.review(expected=2)
         self.assertIn("stale", result["error"])
-        self.assertEqual(set(result["reviews"]), {"standards", "spec"})
-        for axis in ("standards", "spec"):
+        self.assertEqual(set(result["reviews"]), {"standards", "spec", "reuse"})
+        for axis in ("standards", "spec", "reuse"):
             capture = json.loads((self.log / (axis + ".json")).read_text())
             self.assertEqual(capture["files"]["existing.txt"], "reviewed implementation\n")
         self.assertEqual((self.repo / "existing.txt").read_text(), "concurrent implementation\n")

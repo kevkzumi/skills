@@ -103,7 +103,7 @@ def snapshot(session, destination):
     repo = session["repo"]
     state = scoped_state(session)
     diff = git(repo, "diff", "--binary", session["baseline"], state["tree"]).decode("utf-8", "replace")
-    if not diff:
+    if not diff and not session.get("final_spec"):
         raise ValueError("The implementation diff is empty.")
     source = destination / "source"
     source.mkdir()
@@ -114,6 +114,12 @@ def snapshot(session, destination):
         path.write_bytes(git(repo, "cat-file", "blob", oid))
         path.chmod(0o444)
     (destination / "implementation.patch").write_text(diff)
+    if session.get("final_spec"):
+        history_file = "integration-history.txt"
+        history = git(repo, "log", "--reverse", "--format=%h %s", "--name-status",
+                      session["baseline"] + ".." + state["head"])
+        (destination / history_file).write_bytes(history)
+        state["history_file"] = history_file
     return dict(state, baseline=session["baseline"], diff=diff,
                 source="source", symlinks="Stored target text; not followed")
 

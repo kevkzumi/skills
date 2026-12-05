@@ -84,9 +84,71 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(capture['prompt']['previous_review']['findings'][0]['description'], 'Missing feature')
         self.assertTrue(self.run_cli('gate', '--session', str(self.session))['allowed'])
 
-    def assess_finding(self, resolution='fixed'):
+    def test_unchanged_counterpart_blocks_on_reuse_alone_until_review_of_assessed_fix(self):
+        handler = 'def on_key(key):\n    if key == "Enter":\n        advance_row()\n'
+        (self.repo / 'weighing.py').write_text(handler)
+        self.git('add', 'weighing.py')
+        self.git('commit', '-qm', 'Existing weighing workflow')
+        standards = self.root / 'rules.md'
+        standards.write_text('Reuse existing table keyboard handlers.')
+        self.begin()
+        (self.repo / 'processing.py').write_text(handler)
+        self.env['REVIEW_MODE'] = 'counterpart'
+        first = self.review('--standards', str(standards), expected=2)
+        self.assertEqual(first['scope']['paths'], ['processing.py'])
+        self.assertEqual([f['axis'] for f in first['remaining_findings']], ['reuse'])
+        self.assertEqual(first['reviews']['standards']['verdict'], 'clean')
+        self.assertEqual(first['reviews']['spec']['verdict'], 'clean')
+        finding = first['reviews']['reuse']['findings'][0]
+        self.assertIn('weighing.py', finding['reference'])
+        prompt = json.loads((self.log / 'reuse.json').read_text())['prompt']
+        self.assertEqual(prompt['standards'][0]['contents'], standards.read_text())
+        self.run_cli('gate', '--session', str(self.session), expected=2)
+
+        (self.repo / 'processing.py').write_text('from weighing import on_key\n')
+        assessed = self.assess_finding(axis='reuse')
+        self.assertFalse(assessed['allowed'])
+        self.run_cli('gate', '--session', str(self.session), expected=2)
+        second = self.review('--standards', str(standards))
+        self.assertEqual(second['rounds_completed'], 2)
+        self.assertEqual(second['resolved_findings'], first['remaining_findings'])
+        for axis in ('standards', 'spec', 'reuse'):
+            previous = json.loads((self.log / (axis + '.json')).read_text())['prompt']['previous_review']
+            self.assertEqual(previous['axis'], axis)
+            self.assertEqual(previous['findings'], first['reviews'][axis]['findings'])
+            self.assertEqual([a['axis'] for a in previous['author_assessments']],
+                             ['reuse'] if axis == 'reuse' else [])
+        self.assertTrue(self.run_cli('gate', '--session', str(self.session))['allowed'])
+
+    def test_failed_or_incomplete_reuse_review_blocks_even_with_other_reports_clean(self):
+        for mode in ('reuse-failure', 'reuse-incomplete', 'missing-simplification'):
+            with self.subTest(mode=mode):
+                self.session = self.root / mode
+                self.begin()
+                (self.repo / 'existing.txt').write_text('implementation\n')
+                self.env['REVIEW_MODE'] = mode
+                result = self.review(expected=2)
+                self.assertFalse(result['reviews']['reuse']['complete'])
+                self.assertEqual(result['reviews']['spec']['verdict'], 'clean')
+                self.assertEqual(result['reviews']['standards']['verdict'], 'clean')
+                self.run_cli('gate', '--session', str(self.session), expected=2)
+                (self.repo / 'existing.txt').write_text('before\n')
+
+    def test_historical_report_is_readable_but_cannot_grant_a_current_pass(self):
+        self.begin()
+        (self.repo / 'existing.txt').write_text('implementation\n')
+        current = self.review()
+        del current['reviews']['reuse']
+        result_path = self.session / 'result.json'
+        result_path.write_text(json.dumps(current))
+        gate = self.run_cli('gate', '--session', str(self.session), expected=2)
+        self.assertEqual(gate['reviews'], current['reviews'])
+        self.assertIn('Historical', gate['error'])
+        self.assertEqual(json.loads(result_path.read_text()), current)
+
+    def assess_finding(self, resolution='fixed', axis='spec'):
         assessment = self.root / 'assessment.json'
-        assessment.write_text(json.dumps([{'axis': 'spec', 'index': 0, 'resolution': resolution,
+        assessment.write_text(json.dumps([{'axis': axis, 'index': 0, 'resolution': resolution,
                                           'explanation': 'Author rationale with supporting validation.'}]))
         return self.run_cli('assess', '--session', str(self.session), '--assessments', str(assessment), expected=2)
 

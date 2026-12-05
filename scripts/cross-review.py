@@ -37,13 +37,15 @@ def main():
     begin.add_argument("--author", choices=["codex", "claude"])
     begin.add_argument("--reviewer-model", help="Requested model for the opposite reviewer tool")
     begin.add_argument("--require-spec", action="store_true", help="Require the parent spec for a full-spec workflow")
+    begin.add_argument("--final-spec", action="store_true",
+                       help="Review the full integration range against the parent spec with all three reviewers")
     assess = commands.add_parser("assess", help="Record the author's resolution of every finding")
     assess.add_argument("--assessments", required=True, help="JSON list of axis/index/fixed-or-disagree/explanation objects")
     resume = commands.add_parser("resume", help="Record explicit user authorization to resume after execution failure")
     resume.add_argument("--reason", required=True, help="User authorization and the repaired execution blocker")
     resume.add_argument("--reconsider-disagreements", action="store_true",
                         help="Explicit user authorization for fresh review of recorded disagreements")
-    review = commands.add_parser("review", help="Run a frozen two-axis external review")
+    review = commands.add_parser("review", help="Run the external review configured for this session")
     sources = review.add_mutually_exclusive_group(required=True)
     sources.add_argument("--spec", help="File containing the resolved spec, including fetched issue text")
     sources.add_argument("--no-spec-reason", help="Reason the user confirmed no spec is available")
@@ -56,10 +58,13 @@ def main():
     directory = Path(args.session).resolve()
     state_file = directory / "session.json"
     if args.command == "begin":
+        if args.final_spec and (not args.baseline or args.paths):
+            raise ValueError("Final integrated review requires the integration baseline and the full repository scope.")
         session = scope.begin(args.repo, baseline=args.baseline, paths=args.paths)
         session["author"] = providers.author_context(args.author)
         session["reviewer_model"] = args.reviewer_model
-        session["require_spec"] = args.require_spec
+        session["final_spec"] = args.final_spec
+        session["require_spec"] = args.require_spec or args.final_spec
         if directory == Path(session["repo"]) or Path(session["repo"]) in directory.parents:
             raise ValueError("Session artifacts must be outside the project.")
         directory.mkdir(parents=True, exist_ok=False)
