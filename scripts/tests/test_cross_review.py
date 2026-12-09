@@ -27,6 +27,8 @@ if os.environ.get("EXPECT_THREE") == "1":
         time.sleep(.02)
 (log / (axis + ".json")).write_text(json.dumps({
     "args": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd(),
+    "fix_patch": pathlib.Path(prompt["scope"]["fix_diff_file"]).read_text()
+        if "fix_diff_file" in prompt["scope"] else None,
     "stdin_bytes": len(transport.encode()),
     "patch_sha256": hashlib.sha256(pathlib.Path(prompt["scope"]["diff_file"]).read_bytes()).hexdigest()
         if "diff_file" in prompt["scope"] else None,
@@ -34,7 +36,30 @@ if os.environ.get("EXPECT_THREE") == "1":
 }))
 mode = os.environ.get("REVIEW_MODE")
 report = {"axis": axis, "complete": True, "verdict": "clean", "findings": [], "summary": "Reviewed all supplied changes."}
+if axis == "verify":
+    mode = os.environ.get("VERIFY_MODE")
+    kinds = {"unresolved": ("unresolved", "spec:0"), "regression": ("regression", "none"),
+             "overreach": ("unresolved", "spec:0")}
+    if mode in kinds:
+        report.update(verdict="findings", findings=[{"kind": kinds[mode][0], "prior": kinds[mode][1],
+            "description": "Fix check: " + mode, "evidence": "existing.txt:1", "reference": "fix.patch"}])
+if mode == "flaky" and not (log / (axis + ".failed-once")).exists():
+    (log / (axis + ".failed-once")).write_text("first attempt")
+    print("transient failure", file=sys.stderr)
+    sys.exit(1)
 if mode == "findings" and axis == "spec":
+    report.update(verdict="findings", findings=[{"severity": "medium", "description": "Missing feature",
+        "evidence": "existing.txt:1", "reference": "Spec requires the requested feature"}])
+if mode in ("reuse-mixed", "reuse-all-dropped") and axis == "reuse":
+    def reuse_finding(severity, effect):
+        return {"severity": severity, "description": severity + " finding that " + effect,
+                "reference": "existing.txt:1", "evidence": "Shared setup.", "simplification": "Share it.",
+                "line_effect": effect}
+    wanted = [("low", "adds"), ("low", "neutral")]
+    if mode == "reuse-mixed":
+        wanted = [("low", "adds"), ("low", "removes"), ("medium", "adds")]
+    report.update(verdict="findings", findings=[reuse_finding(*item) for item in wanted])
+if mode == "invalid-severity" and axis == "spec":
     report.update(verdict="findings", findings=[{"severity": "material", "description": "Missing feature",
         "evidence": "existing.txt:1", "reference": "Spec requires the requested feature"}])
 if mode == "counterpart" and axis == "reuse":
@@ -43,9 +68,9 @@ if mode == "counterpart" and axis == "reuse":
     added = (source / "processing.py").read_text()
     if "advance_row()" in existing and "advance_row()" in added:
         report.update(verdict="findings", findings=[{
-            "severity": "material", "description": "Both tables advance the row on Enter.",
+            "severity": "medium", "description": "Both tables advance the row on Enter.",
             "reference": "processing.py:1 and weighing.py:1", "evidence": "Both call advance_row on Enter.",
-            "simplification": "Use the existing keyboard handler for both tables."
+            "simplification": "Use the existing keyboard handler for both tables.", "line_effect": "removes"
         }])
 if axis == "reuse" and mode == "reuse-incomplete":
     report["complete"] = False
@@ -53,8 +78,9 @@ if axis == "reuse" and mode == "reuse-failure":
     sys.exit(1)
 if axis == "reuse" and mode == "missing-simplification":
     report.update(verdict="findings", findings=[{
-        "severity": "material", "description": "Both tables advance the same row.",
-        "reference": "weighing.py:1 and processing.py:1", "evidence": "Both advance on Enter."
+        "severity": "medium", "description": "Both tables advance the same row.",
+        "reference": "weighing.py:1 and processing.py:1", "evidence": "Both advance on Enter.",
+        "line_effect": "removes"
     }])
 if mode == "contradiction":
     report["verdict"] = "findings"
@@ -116,7 +142,17 @@ class HandoffTests(unittest.TestCase):
     def begin(self):
         return self.run_cli("begin", "--repo", str(self.repo), "--session", str(self.session))
 
+    def record_steps(self):
+        """Record both pre-review steps, with a simplifier that found nothing to remove."""
+        state = self.session / "workflow.json"
+        if state.exists() and "simplify" in json.loads(state.read_text())["steps"]:
+            return
+        self.run_cli("record", "--session", str(self.session), "--step", "implement", expected=2)
+        self.run_cli("record", "--session", str(self.session), "--step", "simplify",
+                     "--outcome", "unchanged", expected=2)
+
     def review(self, *args, expected=0):
+        self.record_steps()
         return self.run_cli("review", "--session", str(self.session), "--spec", str(self.spec),
                             *args, expected=expected)
 
@@ -175,7 +211,7 @@ class HandoffTests(unittest.TestCase):
 
     def test_findings_and_incomplete_reviews_never_allow_completion(self):
         for mode in ("findings", "contradiction", "incomplete", "wrong-axis", "invalid-finding",
-                     "empty", "authentication", "model-unavailable", "timeout"):
+                     "invalid-severity", "empty", "authentication", "model-unavailable", "timeout"):
             with self.subTest(mode=mode):
                 (self.repo / "existing.txt").write_text("before\n")
                 self.session = self.root / ("review-" + mode)
@@ -203,6 +239,7 @@ class HandoffTests(unittest.TestCase):
         self.begin()
         (self.repo / "existing.txt").write_text("implementation\n")
         self.env["EXPECT_THREE"] = "0"
+        self.record_steps()
         result = self.run_cli("review", "--session", str(self.session), "--no-spec-reason",
                               "User confirmed no spec exists")
         self.assertTrue(result["allowed"])

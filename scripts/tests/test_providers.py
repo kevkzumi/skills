@@ -34,6 +34,9 @@ while os.environ.get("EXPECT_THREE") == "1" and len(list(log.glob("*.started")))
 }))
 report = {"axis": axis, "complete": True, "verdict": "clean", "findings": [], "summary": "Reviewed source."}
 mode = os.environ.get("REVIEW_MODE")
+if mode == "findings" and axis == "spec":
+    report.update(verdict="findings", findings=[{"severity": "high", "description": "Missing feature",
+        "evidence": "existing.txt:1", "reference": "Spec requires the requested feature"}])
 if mode in ("authentication", "model-unavailable"):
     print(mode, file=sys.stderr)
     sys.exit(1)
@@ -62,6 +65,7 @@ class ProviderHandoffTests(unittest.TestCase):
     run_cli = handoff.HandoffTests.run_cli
     begin = handoff.HandoffTests.begin
     review = handoff.HandoffTests.review
+    record_steps = handoff.HandoffTests.record_steps
 
     def use_claude_author(self):
         self.env.pop("CODEX_THREAD_ID", None)
@@ -97,6 +101,36 @@ class ProviderHandoffTests(unittest.TestCase):
         self.assertEqual(len({p.read_text() for p in self.log.glob("*.started")}), 3)
         self.assertTrue(self.run_cli("gate", "--session", str(self.session))["allowed"])
         self.assertEqual(self.git("log", "-1", "--format=%s"), "baseline")
+
+    def test_claude_author_has_fixes_verified_through_one_read_only_codex_process(self):
+        self.use_claude_author()
+        self.begin()
+        (self.repo / "existing.txt").write_text("implementation\n")
+        self.env["REVIEW_MODE"] = "findings"
+        self.review(expected=2)
+        self.env.pop("REVIEW_MODE")
+        (self.repo / "existing.txt").write_text("fixed implementation\n")
+        answers = self.root / "answers.json"
+        answers.write_text(json.dumps([{"axis": "spec", "index": 0, "resolution": "fixed",
+                                        "explanation": "Implemented the feature and ran its check."}]))
+        self.run_cli("assess", "--session", str(self.session), "--assessments", str(answers), expected=2)
+        result = self.run_cli("verify", "--session", str(self.session))
+        self.assertTrue(result["allowed"])
+        capture = json.loads((self.log / "verify.json").read_text())
+        args = capture["args"]
+        self.assertEqual(args[args.index("-s") + 1], "read-only")
+        schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_text())
+        finding = schema["properties"]["findings"]["items"]["properties"]
+        self.assertEqual(finding["kind"]["enum"], ["unresolved", "regression"])
+        self.assertEqual(capture["files"], {"existing.txt": "fixed implementation\n"})
+        self.assertEqual(capture["prompt"]["findings"][0]["severity"], "high")
+        state = json.loads((self.session / "workflow.json").read_text())
+        self.assertEqual(state["verification"]["tool"], "codex")
+        reuse = json.loads((Path(state["review"]["artifacts"]) / "reuse-schema.json").read_text())
+        reuse = reuse["properties"]["findings"]["items"]["properties"]
+        self.assertEqual(reuse["severity"]["enum"], ["low", "medium", "high"])
+        self.assertEqual(reuse["line_effect"]["enum"], ["removes", "adds", "neutral"])
+        self.assertTrue(self.run_cli("gate", "--session", str(self.session))["allowed"])
 
     def test_model_overrides_are_literal_arguments_in_both_directions(self):
         model = 'requested-model;$(touch injected)'

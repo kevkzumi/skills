@@ -1,6 +1,6 @@
 ## What it does
 
-`implement` builds work that has already been decided. You point it at a [ticket](https://www.aihero.dev/ai-coding-dictionary/ticket), a [spec](https://www.aihero.dev/ai-coding-dictionary/spec), or the plan you just agreed in the conversation, and it writes the code, drives [tdd](https://aihero.dev/skills-tdd) at the seams, typechecks as it goes, runs [code-review](https://aihero.dev/skills-code-review) at the end, and commits to the current branch.
+`implement` builds work that has already been decided. You point it at a [ticket](https://www.aihero.dev/ai-coding-dictionary/ticket), a [spec](https://www.aihero.dev/ai-coding-dictionary/spec), or the plan you just agreed in the conversation, and it writes the code, drives [tdd](https://aihero.dev/skills-tdd) at the seams, typechecks as it goes, commits to the current branch, and takes the change through one review round built around [code-review](https://aihero.dev/skills-code-review).
 
 It never reopens the plan. There is no interview, no clarifying round, no proposal of a different approach. Whatever was settled upstream is the input, and the skill's whole job is to turn that into a commit. That is what separates it from typing "build this" at a fresh [agent](https://www.aihero.dev/ai-coding-dictionary/agent), which often redesigns the work while it builds it.
 
@@ -35,10 +35,24 @@ A run has five steps, in order:
 1. Read the ticket or spec and work out the seams. Before adding a rule, interaction or test helper, inspect the closest workflow and its tests for an implementation both can use.
 2. Drive [tdd](https://aihero.dev/skills-tdd) at the pre-agreed seams, one red-green slice at a time.
 3. Typecheck often, run single test files as it goes.
-4. Run the full test suite once, at the end.
-5. Run [code-review](https://aihero.dev/skills-code-review), then commit to the current branch.
+4. Run the full test suite once, at the end, and commit to the current branch.
+5. Take the change through one review round, committing each step.
 
 One run covers one ticket. The tickets [to-tickets](https://aihero.dev/skills-to-tickets) produces are tracer-bullet vertical slices sized to fit a single fresh [context window](https://www.aihero.dev/ai-coding-dictionary/context-window), so the intended rhythm is: clear context, implement one ticket, commit, clear again. Each ticket is self-contained, so you can discard the previous ticket's context.
+
+## The review round
+
+Review happens once. A run that reviews, fixes and reviews again keeps finding new things in the code its own fixes added, and the change grows with every pass. The **review round** replaces that loop with a fixed sequence that always ends:
+
+| Step | Who | What happens |
+| --- | --- | --- |
+| Simplify | A fresh [subagent](https://www.aihero.dev/ai-coding-dictionary/subagent) with write access | Deletes dead code, unused options and duplicate tests from the change, in a commit of its own. It adds nothing, and it backs out if the tests fail. |
+| Review | [code-review](https://aihero.dev/skills-code-review) | Standards, Spec, and Reuse & Simplification each report once. |
+| Fix | The implementing agent | Fixes each finding with the smallest change, or disagrees and says why. |
+| Verify | One fresh, read-only subagent | Checks that each fix resolved its finding and broke nothing. It accepts every disagreement. |
+| Final pass | The implementing agent | Fixes only what the verifier reported, then runs the suite until it passes. |
+
+A clean review skips the last three steps, and a clean verifier skips the last one. The closing report lists the line counts after each step, every disagreement, and anything the verifier raised that is still open, so the judgement calls reach you instead of blocking the run.
 
 ## Pre-agreed seams
 
@@ -50,11 +64,11 @@ The "pre-agreed" part matters, and it is also the skill's weakest point. Nothing
 
 **It finished, but my ticket is still open and the acceptance criteria are still unchecked.**
 
-Correct, and expected. `implement` has no completion step. It ends at the commit and never touches the work item. This is the same on GitHub Issues and on the local markdown tracker, so it is not a tracker integration problem. It resolves review findings before committing. Updating the acceptance checklist on the originating issue is a separate tracker action. Close the ticket and reconcile the criteria yourself. This matters most on a dependency chain, because `to-tickets` defines the frontier as tickets whose blockers are all closed. If nothing gets closed, nothing ever becomes visibly unblocked.
+Correct, and expected. `implement` has no completion step. It ends at the commit and never touches the work item. This is the same on GitHub Issues and on the local markdown tracker, so it is not a tracker integration problem. It fixes or disputes review findings itself. Updating the acceptance checklist on the originating issue is a separate tracker action. Close the ticket and reconcile the criteria yourself. This matters most on a dependency chain, because `to-tickets` defines the frontier as tickets whose blockers are all closed. If nothing gets closed, nothing ever becomes visibly unblocked.
 
 **Can I point it at all my tickets at once, or run several in parallel?**
 
-Not with `/implement`: one invocation, one ticket. For a whole spec in one run, use [implement-spec](https://aihero.dev/skills-implement-spec), which gives each ticket on the ready frontier to a [subagent](https://www.aihero.dev/ai-coding-dictionary/subagent) in its own worktree, then merges the results onto one integration branch. Running several `/implement` sessions side by side in one checkout is worse than unsupported. One field report describes a `git commit --amend` in one session landing on another session's commit, a stash vanishing from `refs/stash`, and commits landing on the wrong branch, all in a single afternoon across three issues. The sessions share one working directory, one index, and one HEAD. Users work around this with git worktrees, but `refs/stash` is shared across worktrees too, so worktrees alone do not fix the stash case.
+Not with `/implement`: one invocation, one ticket. For a whole spec in one run, use [implement-spec](https://aihero.dev/skills-implement-spec), which gives each ticket on the ready frontier to a subagent in its own worktree, then merges the results onto one integration branch. Running several `/implement` sessions side by side in one checkout is worse than unsupported. One field report describes a `git commit --amend` in one session landing on another session's commit, a stash vanishing from `refs/stash`, and commits landing on the wrong branch, all in a single afternoon across three issues. The sessions share one working directory, one index, and one HEAD. Users work around this with git worktrees, but `refs/stash` is shared across worktrees too, so worktrees alone do not fix the stash case.
 
 **Can it open a pull request instead of committing?**
 
@@ -62,7 +76,11 @@ Not built in. It commits straight to the current branch. Several people find thi
 
 **`code-review` says it cannot see my changes.**
 
-`implement` records the starting commit and supplies the complete ticket change to all three reviewers, including staged, unstaged and new files. A standalone branch review uses the committed range from the fixed point to `HEAD`.
+`implement` records the starting commit, commits the ticket's work, and supplies the complete change from that commit to all three reviewers. A standalone branch review uses the committed range from the fixed point to `HEAD`.
+
+**The run finished with disagreements or open findings in its report. Did it fail?**
+
+No. The review round runs once and nothing in it blocks the commit except a reviewer that failed to report. The implementing agent may disagree with a finding, and the verifier accepts that. The final pass is checked by the test suite, not by another reviewer. Read the closing report and decide which of those items deserve a follow-up ticket.
 
 **One ticket burned 150k tokens. Am I using it wrong?**
 
@@ -78,6 +96,8 @@ The agent resolved `#2` against another numbered list in context, such as a todo
 - You can see an actual `tdd` Skill tool call in the trace, not just tests appearing in the diff.
 - Typechecks and single test files run repeatedly during the run, and the full suite runs once near the end.
 - The run reaches a commit on your current branch without you prompting it to carry on.
+- The simplifier's removal is a separate commit, and the closing report gives line counts after each step.
+- Reviewers run once. No second review appears after the fixes, only a single verifier.
 - The diff is one ticket's worth of change: a vertical slice through every layer, not several tickets swept together.
 
 ## Where it fits
@@ -88,7 +108,7 @@ The agent resolved `#2` against another numbered list in context, such as a todo
 grill-with-docs → to-spec → to-tickets → implement → code-review → retro
 ```
 
-Its neighbours are [to-tickets](https://aihero.dev/skills-to-tickets), which produces the tickets it consumes and declares the blocking edges that decide their order; [tdd](https://aihero.dev/skills-tdd), which it drives internally at each seam; and [code-review](https://aihero.dev/skills-code-review), which it runs before committing. It sits downstream of the planning skills and trusts them. It does not re-validate the shape of what it was handed, so a badly-structured map or a horizontally-layered ticket gets built as written.
+Its neighbours are [to-tickets](https://aihero.dev/skills-to-tickets), which produces the tickets it consumes and declares the blocking edges that decide their order; [tdd](https://aihero.dev/skills-tdd), which it drives internally at each seam; and [code-review](https://aihero.dev/skills-code-review), which it runs once inside the review round. It sits downstream of the planning skills and trusts them. It does not re-validate the shape of what it was handed, so a badly-structured map or a horizontally-layered ticket gets built as written.
 
 That trust is why [wayfinder](https://aihero.dev/skills-wayfinder) merges onto the chain at [to-spec](https://aihero.dev/skills-to-spec) rather than looping its map straight into `implement`. Go straight to `implement` from a map only when the effort turned out small.
 

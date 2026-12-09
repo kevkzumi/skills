@@ -12,8 +12,14 @@ Record the starting commit and identify any pre-existing changes. Before adding 
 
 Call the Skill tool with "tdd" where possible, at pre-agreed seams.
 
-Run typechecking regularly, single test files regularly, and the full test suite once at the end.
+Run typechecking regularly, single test files regularly, and the full test suite once at the end. Commit the implementation to the current branch.
 
-Once done, call the Skill tool with "code-review" with the starting commit, requirements and the full pre-commit change. Include owned staged, unstaged and new files and identify pre-existing work outside the ticket. Resolve findings and obtain a passing review before committing.
+Then take the change through one review round. After each step, note `git diff --shortstat <starting commit>`.
 
-Commit your work to the current branch.
+1. **Simplify.** Start a fresh-context subagent with the [simplifier brief](../code-review/references/simplifier.md), the starting commit and write access. Note its outcome.
+2. **Review.** Call the Skill tool with "code-review" with the starting commit, requirements and the full change, identifying any pre-existing work outside the ticket. If it reports an incomplete review, stop and ask the user. With no findings, go to the report.
+3. **Fix.** Answer every finding under the [fixing rules](../code-review/references/fixing.md). Rerun the checks and commit. If every answer is a disagreement, go to the report.
+4. **Verify.** Start one fresh-context, read-only subagent with the [verifier brief](../code-review/references/verifier.md), the three reports, your answers and the diff of the fixes. Retry it once if it fails, then stop and ask the user. With a clean report, go to the report.
+5. **Final pass.** Fix only what the verifier reported, under the same fixing rules. Run the full suite, keep working until it passes, and commit.
+
+Report the commits, the line counts after each step, the simplifier's outcome, each reviewer's outcome, the count of dropped findings, every disagreement, and each verifier finding left unresolved.

@@ -32,7 +32,7 @@ Search the repo for every file that documents how code should be written. When `
 
 ### 4. Dispatch the reviewers
 
-Launch one subagent per brief in parallel. Give each the full change, commit list, review scope (issue or integrated feature), and read-only access to the surrounding source and tests. Each returns its own report under 400 words. On a follow-up, include only that reviewer's prior report and the author's responses to its findings.
+Launch one subagent per brief in parallel. Give each the full change, commit list, review scope (issue or integrated feature), and read-only access to the surrounding source and tests. Each returns its own report under 400 words, with a severity of low, medium or high on every finding. Retry a reviewer that fails or returns an incomplete report once.
 
 | Reviewer | Include in its prompt |
 | --- | --- |
@@ -44,4 +44,6 @@ Skip only Spec when the user has confirmed there is no spec. A full-spec impleme
 
 ### 5. Report each outcome
 
-Present separate reports under `## Standards`, `## Spec`, and `## Reuse & Simplification`. Preserve each reviewer's findings, references and judgement. End with the finding count and worst issue within each axis. Record a confirmed Spec skip explicitly. A missing, failed or incomplete required review, or an unresolved finding, blocks a pass.
+Drop every Reuse & Simplification finding rated low unless its simplification removes more lines than it adds. Give the count of dropped findings and leave their text out.
+
+Present separate reports under `## Standards`, `## Spec`, and `## Reuse & Simplification`. Preserve each reviewer's remaining findings, references and judgement. End with the finding count and worst issue within each axis. Record a confirmed Spec skip explicitly. Report a missing, failed or incomplete required review as incomplete, never as clean.

@@ -5,11 +5,23 @@ import subprocess
 
 
 AXES = ("standards", "spec", "reuse")
+VERIFY = "verify"
+# Fields whose values are restricted, for every axis that carries them.
+CHOICES = {"severity": ("low", "medium", "high"),
+           "line_effect": ("removes", "adds", "neutral"),
+           "kind": ("unresolved", "regression")}
 
 
 def finding_fields(axis):
+    if axis == VERIFY:
+        return ("kind", "prior", "description", "evidence", "reference")
     common = ("severity", "description", "evidence", "reference")
-    return (*common, "simplification") if axis == "reuse" else common
+    return (*common, "simplification", "line_effect") if axis == "reuse" else common
+
+
+def dropped(axis, finding):
+    """A low Reuse finding is sent to the author only when it removes more lines than it adds."""
+    return axis == "reuse" and finding["severity"] == "low" and finding["line_effect"] != "removes"
 
 
 def report_schema(axis):
@@ -22,7 +34,8 @@ def report_schema(axis):
             "verdict": {"type": "string", "enum": ["clean", "findings"]},
             "findings": {"type": "array", "items": {
                 "type": "object", "additionalProperties": False,
-                "properties": {key: {"type": "string"} for key in fields},
+                "properties": {key: dict({"type": "string"}, **({"enum": list(CHOICES[key])} if key in CHOICES else {}))
+                               for key in fields},
                 "required": list(fields)}},
             "summary": {"type": "string"}},
         "required": ["axis", "complete", "verdict", "findings", "summary"]}
@@ -94,6 +107,7 @@ def validate_report(report, axis):
     for finding in report["findings"]:
         if not isinstance(finding, dict) or any(
                 not isinstance(finding.get(key), str) or not finding[key].strip()
+                or finding[key] not in CHOICES.get(key, (finding[key],))
                 for key in finding_fields(axis)):
             raise ValueError("A finding is missing a required field for the assigned reviewer.")
     expected_verdict = "findings" if report["findings"] else "clean"

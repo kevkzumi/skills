@@ -40,6 +40,8 @@ Step 1 depends on the tracker doc, which [setup-matt-pocock-skills](https://aihe
 | Spec | The relevant spec text and the missing, partial, incorrect or unrequested behavior |
 | Reuse & Simplification | The affected locations, the responsibility they share, and the smallest practical simplification |
 
+Every finding carries a severity of low, medium or high. A low reuse finding is listed only when its simplification removes more lines than it adds. The others are counted in the report and left out, because acting on them grows the change for little gain.
+
 The repository's standards take precedence over the Fowler smell baseline. Reuse rules and simplifications belong to the reuse reviewer. Spec can also verify a requirement that explicitly calls for a shared implementation. Separate workflow rules, independent test expectations and fixtures for older formats are valid reasons to keep code separate.
 
 ## Common questions
@@ -71,7 +73,7 @@ Not without checking. Sub-agent output is a hypothesis, not evidence. One team r
 
 **Why does it find new problems every single time I run it?**
 
-Each fix adds new code to review, and the judgement-call half of the Standards axis gives different results from run to run. One reader described the loop: "/code-review and /improve-code-architecture always find new stuff every time. I implement fixes, rerun these skills, and again and again." There is no convergence guarantee. Treat a pass as a list of leads. Act on the ones with a cited rule behind them, then stop. Do not run it in a loop until it comes back clean, because it never will.
+Each fix adds new code to review, and the judgement-call half of the Standards axis gives different results from run to run. One reader described the loop: "/code-review and /improve-code-architecture always find new stuff every time. I implement fixes, rerun these skills, and again and again." There is no convergence guarantee. Treat a pass as a list of leads. Act on the ones with a cited rule behind them, then stop. Do not run it in a loop until it comes back clean, because it never will. [implement](https://aihero.dev/skills-implement) and [implement-spec](https://aihero.dev/skills-implement-spec) run it exactly once for this reason, and hand the fixes to a narrow verifier instead of a second review.
 
 **Does it review my uncommitted work?**
 
@@ -84,6 +86,7 @@ Each fix adds new code to review, and the judgement-call half of the Standards a
 - The report arrives under separate Standards, Spec, and Reuse & Simplification headings.
 - Every Standards finding names either a rule in one of your repo's files or a baseline smell with the hunk quoted. Every Spec finding quotes the relevant spec text.
 - Each reuse finding points to the locations you would change together and explains the proposed simplification.
+- Low reuse findings that would add code appear as a count, not as findings.
 - The closing summary gives a worst issue per axis and declines to pick an overall winner.
 - With no spec available, the Spec block says so instead of listing requirements it inferred from the code.
 
@@ -91,7 +94,7 @@ Each fix adds new code to review, and the judgement-call half of the Standards a
 
 `code-review` is the review step near the tail of the build chain: `grill-with-docs → to-spec → to-tickets → implement → code-review → retro`. It also stands alone on any branch or PR you point it at.
 
-- [implement](https://aihero.dev/skills-implement) is the closest neighbour. It drives the build and calls this skill as its own closing review before committing. [implement-spec](https://aihero.dev/skills-implement-spec) calls it on each completed ticket and on the integrated feature before delivery.
+- [implement](https://aihero.dev/skills-implement) is the closest neighbour. It drives the build and calls this skill once, between its simplifier and its verifier. [implement-spec](https://aihero.dev/skills-implement-spec) calls it once on each completed ticket and once on the integrated feature before delivery.
 - [retro](https://aihero.dev/skills-retro) comes after it and tunes it. When a session shows the review missing a class of mistake, `retro` proposes the check or the `CODING_STANDARDS.md` rule the Standards axis then reads.
 - [pr](https://aihero.dev/skills-pr) writes the pull request body once the reviewed work goes up.
 - [to-spec](https://aihero.dev/skills-to-spec) and [to-tickets](https://aihero.dev/skills-to-tickets) produce the document the Spec axis checks against, so a vague spec makes that axis vague.

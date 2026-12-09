@@ -18,11 +18,32 @@ A `wayfinder` unit: a child **Issue** of a `wayfinder:map` holding a *question* 
 **Triage role**:
 A canonical state-machine label applied to an **Issue** during triage (e.g. `needs-triage`, `ready-for-afk`). Each role maps to a real label string in the **Issue tracker** via `docs/agents/triage-labels.md`.
 
+**Review round**:
+The fixed sequence an implementation skill runs once after the code is written: **Simplifier**, the three reviewers, the author's fixes, **Verifier**, **Final pass**. It always ends, and only a reviewer that fails to report stops it.
+_Avoid_: review loop, round one / round two (there is one)
+
+**Simplifier**:
+The fresh-context subagent that edits a change before review, deleting and inlining code with no caller or no effect. It adds no abstraction.
+_Avoid_: simplification reviewer (it edits, it does not report findings), `/simplify` (a built-in command of the harness)
+
+**Verifier**:
+The single read-only agent that checks the author's fixes after the reviewers have reported. It reports findings marked fixed that are still present and behavior a fix broke, and accepts every disagreement.
+_Avoid_: second review, re-review
+
+**Final pass**:
+The author's last edit in a **Review round**, limited to what the **Verifier** reported and gated by the test suite, not by a reviewer.
+
+**Dropped finding**:
+A low-severity Reuse & Simplification finding whose simplification does not remove more lines than it adds. It is recorded and counted, and never sent to the author.
+_Avoid_: ignored finding, advisory finding
+
 ## Relationships
 
 - An **Issue tracker** holds many **Issues**
 - An **Issue** carries one **Triage role** at a time
 - A **Decision ticket** is an **Issue** (a child of a `wayfinder:map`)
+- A **Review round** has one **Simplifier** step, one review, at most one **Verifier** run and at most one **Final pass**
+- A **Dropped finding** is produced by the review and seen by neither the author nor the **Verifier**
 
 ## Flagged ambiguities
 

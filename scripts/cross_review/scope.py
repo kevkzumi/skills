@@ -1,8 +1,14 @@
 """Pin implementation ownership without changing the user's index or worktree."""
 import os
 from pathlib import Path, PurePosixPath
+import re
 import subprocess
 import tempfile
+
+
+# A path heuristic: it separates test and fixture churn from production churn in the line counts.
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?|fixtures?|testdata)/|(^|/)test_[^/]+$"
+                       r"|[._-](test|spec)\.[^/.]+$|_test\.[^/.]+$", re.IGNORECASE)
 
 
 def git(repo, *args, env=None):
@@ -122,6 +128,34 @@ def snapshot(session, destination):
         state["history_file"] = history_file
     return dict(state, baseline=session["baseline"], diff=diff,
                 source="source", symlinks="Stored target text; not followed")
+
+
+def lines(repo, before, after):
+    """Count lines added and removed between two trees. Binary files count as zero."""
+    totals = {"added": 0, "removed": 0, "test_added": 0, "test_removed": 0, "files": 0}
+    for record in git(repo, "diff", "--numstat", "--no-renames", "-z", before, after).split(b"\0"):
+        if not record:
+            continue
+        added, removed, path = record.split(b"\t", 2)
+        totals["files"] += 1
+        for key, value in (("added", added), ("removed", removed)):
+            count = int(value) if value.isdigit() else 0
+            totals[key] += count
+            if TEST_PATH.search(os.fsdecode(path)):
+                totals["test_" + key] += count
+    return totals
+
+
+def measure(session, previous=None, state=None):
+    """Line counts for the owned change: since the baseline, and since the previously measured tree."""
+    state = state or scoped_state(session)
+    return {"head": state["head"], "tree": state["tree"],
+            "total": lines(session["repo"], session["baseline"], state["tree"]),
+            "step": lines(session["repo"], previous or session["baseline"], state["tree"])}
+
+
+def patch(session, before, after):
+    return git(session["repo"], "diff", "--binary", before, after).decode("utf-8", "replace")
 
 
 def unchanged(session, reviewed):

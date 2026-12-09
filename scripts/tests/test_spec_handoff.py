@@ -17,6 +17,7 @@ class SpecHandoffTests(unittest.TestCase):
     git = fixture.HandoffTests.git
     begin = fixture.HandoffTests.begin
     review = fixture.HandoffTests.review
+    record_steps = fixture.HandoffTests.record_steps
     use_claude_author = providers.ProviderHandoffTests.use_claude_author
 
     def run_cli(self, *args, expected=0):
@@ -64,13 +65,13 @@ class SpecHandoffTests(unittest.TestCase):
     def prepare_one_issue(self):
         self.prepare_review('c', self.start_issue('c'), '4', 'Publish the sum.')
 
-    def assess(self, resolution='fixed'):
+    def assess(self, resolution='fixed', axis='spec', expected=2):
         path = self.root / 'assessments.json'
-        path.write_text(json.dumps([{'axis': 'spec', 'index': 0, 'resolution': resolution,
+        path.write_text(json.dumps([{'axis': axis, 'index': 0, 'resolution': resolution,
                                     'explanation': 'Author checked the issue requirement and validation.'}]))
-        return self.run_cli('assess', '--session', str(self.session), '--assessments', str(path), expected=2)
+        return self.run_cli('assess', '--session', str(self.session), '--assessments', str(path), expected=expected)
 
-    def test_parallel_issues_land_after_individual_reviews_then_dependent_issue_gets_its_own_rounds(self):
+    def test_parallel_issues_land_after_individual_reviews_then_dependent_issue_gets_its_own_review_round(self):
         (self.repo / 'user-notes.txt').write_text('unrelated unfinished work\n')
         ready = [(name, self.start_issue(name)) for name in ('a', 'b')]
         sessions = []
@@ -81,7 +82,7 @@ class SpecHandoffTests(unittest.TestCase):
                 self.assertEqual(result['reviews'][axis]['verdict'], 'clean')
             self.assertEqual(result['scope']['paths'], ['issue-' + name + '.txt'])
             self.assertEqual(result['scope']['baseline'], self.baseline)
-            self.assertEqual(result['rounds_started'], 1)
+            self.assertEqual(result['launches_started'], 1)
             self.land_reviewed_commit()
             sessions.append(self.session)
 
@@ -98,22 +99,24 @@ class SpecHandoffTests(unittest.TestCase):
         self.assertNotIn('user-notes.txt', captures[1]['files'])
         self.assertEqual(captures[1]['files']['issue-a.txt'], '2\n')
         self.assertEqual(captures[1]['files']['issue-b.txt'], '3\n')
-        self.assertEqual(first['rounds_started'], 1)
+        self.assertEqual(first['launches_started'], 1)
         self.run_cli('gate', '--session', str(self.session), expected=2)
         (self.candidate / 'issue-c.txt').write_text('5\n')
         (self.candidate / 'regression.txt').write_text('2 + 3 = 5\n')
         self.git('-C', str(self.candidate), 'add', 'issue-c.txt', 'regression.txt')
         self.git('-C', str(self.candidate), 'commit', '-qm', 'Fix sum')
         self.assess()
-        second = self.review()
-        self.assertEqual(second['rounds_completed'], 2)
+        reviewers = (self.log / 'spec.started').read_text()
+        second = self.run_cli('verify', '--session', str(self.session))
+        self.assertEqual((self.log / 'spec.started').read_text(), reviewers)
         self.assertEqual(set(second['scope']['paths']),
                          {'issue-c.txt', 'regression.txt'})
-        capture = json.loads((self.log / 'spec.json').read_text())
+        capture = json.loads((self.log / 'verify.json').read_text())
         self.assertEqual(capture['files']['issue-c.txt'], '5\n')
         self.assertEqual(capture['files']['regression.txt'], '2 + 3 = 5\n')
-        self.assertEqual(capture['prompt']['previous_review']['author_assessments'][0]['resolution'], 'fixed')
-        self.assertEqual(len(second['resolved_findings']), 1)
+        self.assertEqual(capture['prompt']['findings'][0]['assessment']['resolution'], 'fixed')
+        self.assertIn('+2 + 3 = 5', capture['fix_patch'])
+        self.assertEqual(second['measurements']['fix']['step']['added'], 2)
         self.land_reviewed_commit()
         sessions.append(self.session)
         for session in sessions:
@@ -121,16 +124,17 @@ class SpecHandoffTests(unittest.TestCase):
         self.assertEqual((self.repo / 'issue-c.txt').read_text(), '5\n')
         self.assertEqual((self.repo / 'user-notes.txt').read_text(), 'unrelated unfinished work\n')
 
-    def test_new_issue_commit_after_review_requires_fresh_review_before_landing(self):
+    def test_new_issue_commit_after_the_workflow_completes_cannot_land(self):
         self.prepare_one_issue()
         self.review()
         self.git('-C', str(self.candidate), 'commit', '--allow-empty', '-qm', 'Change candidate revision')
-        self.assertFalse(self.run_cli('gate', '--session', str(self.session), expected=2)['allowed'])
+        gate = self.run_cli('gate', '--session', str(self.session), expected=2)
+        self.assertIn('Report the change to the user', gate['error'])
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.baseline)
-        self.assertEqual(self.review()['rounds_started'], 2)
-        self.land_reviewed_commit()
+        self.assertEqual(self.review(expected=2)['launches_started'], 1)
+        self.run_cli('gate', '--session', str(self.session), expected=2)
 
-    def test_final_spec_checks_the_full_range_and_requires_fresh_review_after_a_fix(self):
+    def test_final_spec_checks_the_full_range_and_verifies_a_fix_made_on_the_integration_branch(self):
         start = self.git('rev-parse', 'HEAD')
         for name, value in [('a', '2'), ('b', '3')]:
             self.prepare_review(name, self.start_issue(name), value, 'Supply value ' + value)
@@ -164,19 +168,18 @@ class SpecHandoffTests(unittest.TestCase):
             self.assertIn('issue-' + name + '.txt', history)
         self.run_cli('gate', '--session', str(self.session), expected=2)
 
-        final_session, parent_spec = self.session, self.spec
         self.env.pop('REVIEW_MODE')
-        self.env['REVIEW_LOG'] = str(self.log)
-        self.prepare_review('sum', self.start_issue('sum'), '5', 'Publish the combined result')
-        self.assertEqual(set(self.review()['reviews']), {'standards', 'spec', 'reuse'})
-        self.land_reviewed_commit()
-        self.session, self.spec = final_session, parent_spec
-        self.env['REVIEW_LOG'] = str(final_log)
+        (self.repo / 'issue-sum.txt').write_text('5\n')
+        self.git('add', 'issue-sum.txt')
+        self.git('commit', '-qm', 'Publish the combined result')
         self.assess()
-        second = self.review('--standards', str(standards))
-        self.assertEqual(second['rounds_completed'], 2)
-        self.assertEqual(set(second['reviews']), {'standards', 'spec', 'reuse'})
-        self.assertTrue((final_log / 'reuse.started').exists())
+        reviewers = (final_log / 'reuse.started').read_text()
+        second = self.run_cli('verify', '--session', str(self.session))
+        self.assertTrue(second['allowed'])
+        self.assertEqual((final_log / 'reuse.started').read_text(), reviewers)
+        verifier = json.loads((final_log / 'verify.json').read_text())['prompt']
+        self.assertEqual(verifier['review_scope'], 'integrated feature')
+        self.assertEqual(verifier['spec'], self.spec.read_text())
         self.assertEqual(second['scope']['paths'], ['issue-a.txt', 'issue-b.txt', 'issue-sum.txt'])
         self.assertEqual(self.run_cli('gate', '--session', str(self.session))['scope']['head'],
                          self.git('rev-parse', 'HEAD'))
@@ -205,42 +208,42 @@ class SpecHandoffTests(unittest.TestCase):
         (self.candidate / 'unfinished.txt').write_text('recoverable author work\n')
         self.env['REVIEW_MODE'] = 'authentication'
         first = self.review(expected=2)
-        self.assertEqual(first['rounds_started'], 1)
-        self.assertEqual(first['rounds_completed'], 0)
+        self.assertEqual(first['launches_started'], 1)
+        self.assertIn('ask the user', first['error'])
         self.run_cli('gate', '--session', str(self.session), expected=2)
         self.env.pop('REVIEW_MODE')
-        self.assertEqual(self.review(expected=2)['rounds_started'], 1)
+        self.assertEqual(self.review(expected=2)['launches_started'], 1)
         self.assertEqual(self.git('rev-parse', 'HEAD'), head)
         self.assertEqual((self.candidate / 'unfinished.txt').read_text(), 'recoverable author work\n')
         self.assertFalse((self.repo / 'issue-c.txt').exists())
 
-    def test_issue_disagreement_blocks_clean_replacement_review(self):
+    def test_issue_disagreement_is_recorded_and_the_issue_can_land(self):
         self.prepare_one_issue()
         self.env['REVIEW_MODE'] = 'findings'
         self.review(expected=2)
-        result = self.assess('disagree')
+        path = self.root / 'assessments.json'
+        path.write_text(json.dumps([{'axis': 'spec', 'index': 0, 'resolution': 'disagree',
+                                    'explanation': 'The parent spec assigns this behavior to a sibling issue.'}]))
+        result = self.run_cli('assess', '--session', str(self.session), '--assessments', str(path))
         self.assertEqual(len(result['disagreements']), 1)
-        self.env.pop('REVIEW_MODE')
-        self.assertEqual(self.review(expected=2)['rounds_started'], 1)
-        self.run_cli('gate', '--session', str(self.session), expected=2)
+        self.assertFalse((self.log / 'verify.started').exists())
+        self.land_reviewed_commit()
 
-    def test_three_issue_rounds_with_remaining_findings_block_delivery(self):
+    def test_issue_is_reviewed_once_and_lands_after_its_final_pass(self):
         self.prepare_one_issue()
-        self.env['REVIEW_MODE'] = 'findings'
-        for number in range(1, 4):
-            result = self.review(expected=2)
-            self.assertEqual(result['rounds_started'], number)
-            self.assertEqual(result['scope']['baseline'], self.baseline)
+        self.env.update(REVIEW_MODE='findings', VERIFY_MODE='unresolved')
+        self.review(expected=2)
+        reviewers = (self.log / 'spec.started').read_text()
+        for number, step in enumerate(('verify', 'gate'), 1):
             (self.candidate / 'issue-c.txt').write_text('author revision {}\n'.format(number))
-            self.assess()
-        process = (self.log / 'spec.started').read_text()
-        self.env.pop('REVIEW_MODE')
-        result = self.review(expected=2)
-        self.assertEqual(result['rounds_started'], 3)
-        self.assertTrue(result['remaining_findings'])
-        self.assertEqual((self.log / 'spec.started').read_text(), process)
-        self.run_cli('gate', '--session', str(self.session), expected=2)
-        self.assertEqual((self.candidate / 'issue-c.txt').read_text(), 'author revision 3\n')
+            self.git('-C', str(self.candidate), 'commit', '-qam', 'Revise issue c')
+            self.assess('fixed', 'spec' if step == 'verify' else 'verify', expected=2 if step == 'verify' else 0)
+            result = self.run_cli(step, '--session', str(self.session), expected=2 if step == 'verify' else 0)
+            self.assertEqual(result['scope']['baseline'], self.baseline)
+        self.assertEqual((self.log / 'spec.started').read_text(), reviewers)
+        self.assertEqual(result['launches_started'], 2)
+        self.land_reviewed_commit()
+        self.assertEqual((self.repo / 'issue-c.txt').read_text(), 'author revision 2\n')
 
     def test_issue_change_during_review_invalidates_all_frozen_reports(self):
         self.prepare_one_issue()
@@ -258,7 +261,7 @@ class SpecHandoffTests(unittest.TestCase):
         self.run_cli('gate', '--session', str(self.session), expected=2)
         cli.write_text(fixture.STAND_IN)
         second = self.review()
-        self.assertEqual(second['rounds_completed'], 2)
+        self.assertEqual(second['launches_started'], 2)
         self.assertIn('concurrent fix', second['scope']['diff'])
         self.run_cli('gate', '--session', str(self.session))
 

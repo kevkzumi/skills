@@ -11,6 +11,7 @@ class ScopeTests(unittest.TestCase):
     run_cli = handoff.HandoffTests.run_cli
     review = handoff.HandoffTests.review
     begin = handoff.HandoffTests.begin
+    record_steps = handoff.HandoffTests.record_steps
 
     def test_owned_implementation_preserves_and_excludes_dirty_start(self):
         (self.repo / "staged-other.txt").write_text("other staged work\n")
@@ -60,7 +61,8 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(result["scope"]["baseline"], baseline)
         self.git("checkout", "--orphan", "unrelated-history")
         self.git("commit", "-qm", "different root")
-        self.assertFalse(self.review(expected=2)["allowed"])
+        self.assertIn("Scope could not be confirmed",
+                      self.run_cli("gate", "--session", str(self.session), expected=2)["error"])
 
     def test_overlap_blocks_without_touching_preexisting_work(self):
         (self.repo / "existing.txt").write_text("user staged version\n")
@@ -76,8 +78,7 @@ class ScopeTests(unittest.TestCase):
         (self.repo / "feature.txt").write_text("implementation\n")
         self.review()
         (self.repo / "existing.txt").write_text("another actor changed user work\n")
-        self.run_cli("gate", "--session", str(self.session), expected=2)
-        result = self.review(expected=2)
+        result = self.run_cli("gate", "--session", str(self.session), expected=2)
         self.assertIn("ambiguous", result["error"])
         self.assertEqual(before, self.git("diff", "--cached"))
 
