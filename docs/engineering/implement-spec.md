@@ -25,11 +25,24 @@ You invoke this by typing `/implement-spec`, and the agent won't reach for it on
 
 A new run creates a dedicated integration worktree from the freshly fetched `main`. In a local-only repo it uses local `main`. You can name another base explicitly. Your current checkout stays available for your own work, even if you started the skill on a feature branch with uncommitted edits. A resumed run uses its existing integration worktree.
 
-Implementers build ready tickets in parallel with [tdd](https://aihero.dev/skills-tdd). Before adding a business rule, UI interaction or test helper, each implementer inspects the closest workflow and its tests. As each ticket finishes, a merger brings its branch up to date with the integration branch and runs the relevant checks. A simplifier then deletes dead code, unused options and duplicate tests from the ticket's change. The coordinator sends all three reviewers the diff from that integration commit, including any conflict resolutions, and they report once. **Standards** checks how the code follows the repo's rules. **Spec** checks what the ticket promised. **Reuse & Simplification** compares the change with nearby implementations and tests, including unchanged files.
+The coordinator checks the tickets against the parent spec for gaps and contradictions, tracks dependencies and manages the worktrees. It delegates all hands-on work, including debugging and conflict resolution, to subagents with fresh context windows.
 
-A fresh implementer fixes each finding with the smallest change, or disagrees and says why. One verifier checks that the fixes resolved their findings and broke nothing, and a final pass handles only what it reports. Then the merger fast-forwards the integration branch to the ticket's last commit. That merge releases dependent tickets. Findings do not hold a ticket back: disagreements and anything still open go into the closing report. After the full relevant test suite passes, the same round runs once over the combined branch. The reuse reviewer compares behavior introduced by separate tickets. For example, the endpoint and UI can each meet their issue requirements while disagreeing on what an empty response looks like. The final Spec reviewer traces that flow end to end. Fixes at this stage are made directly on the integration branch and checked by the verifier, then the combined tests run again.
+| Stage | What you can expect |
+| --- | --- |
+| Build | Each ready ticket gets its own worktree and implementer. The implementer checks nearby workflows for reuse, builds with [tdd](https://aihero.dev/skills-tdd) and commits the change. |
+| Review one ticket | The merger brings the ticket up to the pinned integration commit and checks it. After simplification, Standards, Spec, and Reuse & Simplification review the change once, including conflict resolutions. |
+| Resolve findings | A fresh implementer fixes or explains each finding. A verifier checks the fixes. A final pass addresses only what the verifier reports. Disagreements and outstanding findings stay visible. |
+| Integrate | The merger fast-forwards the integration branch. Each merge releases dependent tickets while other implementers keep building. |
+| Validate | After the suite passes, the same review round covers the combined change from the starting SHA against the full parent spec. The merger reruns the suite on the final commit. Incomplete reviews and failing tests block delivery. |
 
-The tracker decides whether a pull request exists at all. If your tracker closes work through PRs, or you ask for one, the skill opens a draft PR after the first merge and marks it ready at the end. Otherwise the run stops on the integration branch with every ticket resolved the way your tracker closes work, which also works in a local-only repository with a markdown tracker.
+The integrated review can catch problems no single ticket exposes. For example, an endpoint and its UI might each meet their own requirements while disagreeing on how to represent an empty result.
+
+## Delivery
+
+- **With a PR.** If you request one or the tracker closes work through PRs, the first merge opens a draft. After validation, [pr](https://aihero.dev/skills-pr) shapes an updated body with the actual changes, test evidence, limitations and deviations. Human additions and closing references survive. One review comment summarizes each ticket and the combined result, with expandable findings, resolutions, disagreements, outstanding verifier findings, dropped counts and validation evidence. Reruns update that comment in place. The PR stays in draft until the report and body are current and its head matches the tested SHA.
+- **Without a PR.** The coordinator resolves the tickets through the configured tracker and reports the integration branch. This also works offline with a local repository and markdown tracker.
+
+The coordinator removes completed ticket worktrees and keeps the integration worktree. The closing report gives its path and branch.
 
 Implementers talk to the orchestrator through [context pointers](https://www.aihero.dev/ai-coding-dictionary/context-pointer) (the spec, the ticket, shared exploration notes, earlier commits) rather than pasted summaries. This keeps each subagent's prompt small and leaves room in the orchestrator's window for the graph.
 
@@ -73,7 +86,8 @@ A worktree holds only what git tracks. Tests that read gitignored fixtures, loca
 - A ticket starts as soon as its last blocker lands on the integration branch, not when the whole run ends.
 - Every ticket's trace shows `tdd` running, with a failing test before the code.
 - Each ticket has separate Standards, Spec, and Reuse & Simplification outcomes, a simplifier outcome and line counts before it lands, and its reviewers ran once.
-- Before delivery, you see three final outcomes for the combined commit.
+- Before delivery, you see the three integrated review outcomes, reviewed SHA and final tested SHA.
+- If there is a PR, you see one consolidated review comment and an updated description.
 - The run reports the path and branch of the integration worktree so you can inspect the result.
 
 ## Where it fits

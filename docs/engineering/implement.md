@@ -2,7 +2,7 @@
 
 `implement` builds work that has already been decided. You point it at a [ticket](https://www.aihero.dev/ai-coding-dictionary/ticket), a [spec](https://www.aihero.dev/ai-coding-dictionary/spec), or the plan you just agreed in the conversation, and it writes the code, drives [tdd](https://aihero.dev/skills-tdd) at the seams, typechecks as it goes, commits to the current branch, and takes the change through one review round built around [code-review](https://aihero.dev/skills-code-review).
 
-It never reopens the plan. There is no interview, no clarifying round, no proposal of a different approach. Whatever was settled upstream is the input, and the skill's whole job is to turn that into a commit. That is what separates it from typing "build this" at a fresh [agent](https://www.aihero.dev/ai-coding-dictionary/agent), which often redesigns the work while it builds it.
+For a ticket, its acceptance criteria define the work. The [agent](https://www.aihero.dev/ai-coding-dictionary/agent) reads the parent spec for intent and constraints, flags contradictions before implementation and leaves sibling tickets for their own runs.
 
 ## When to reach for it
 
@@ -32,13 +32,13 @@ If the tickets came from [to-tickets](https://aihero.dev/skills-to-tickets), [se
 
 A run has five steps, in order:
 
-1. Read the ticket or spec and work out the seams. Before adding a rule, interaction or test helper, inspect the closest workflow and its tests for an implementation both can use.
+1. Read the ticket and any parent spec, or the supplied plan. Record the starting commit, identify unrelated edits and work out the seams. Before adding a rule, interaction or test helper, inspect the closest workflow and its tests for an implementation both can use.
 2. Drive [tdd](https://aihero.dev/skills-tdd) at the pre-agreed seams, one red-green slice at a time.
 3. Typecheck often, run single test files as it goes.
-4. Run the full test suite once, at the end, and commit to the current branch.
-5. Take the change through one review round, committing each step.
+4. Commit the implementation to the current branch.
+5. Complete one mandatory review round. Commit fixes separately and run the full suite on the final commit before delivery.
 
-One run covers one ticket. The tickets [to-tickets](https://aihero.dev/skills-to-tickets) produces are tracer-bullet vertical slices sized to fit a single fresh [context window](https://www.aihero.dev/ai-coding-dictionary/context-window), so the intended rhythm is: clear context, implement one ticket, commit, clear again. Each ticket is self-contained, so you can discard the previous ticket's context.
+One run covers one ticket. The tickets [to-tickets](https://aihero.dev/skills-to-tickets) produces are tracer-bullet vertical slices sized to fit a single fresh [context window](https://www.aihero.dev/ai-coding-dictionary/context-window), so the intended rhythm is: clear context, implement one ticket, commit, clear again. Each run needs only its ticket and the spec, so you can discard the previous ticket's context.
 
 ## The review round
 
@@ -50,7 +50,7 @@ Review happens once. A run that reviews, fixes and reviews again keeps finding n
 | Review | [code-review](https://aihero.dev/skills-code-review) | Standards, Spec, and Reuse & Simplification each report once. |
 | Fix | The implementing agent | Fixes each finding with the smallest change, or disagrees and says why. |
 | Verify | One fresh, read-only subagent | Checks that each fix resolved its finding and broke nothing. It accepts every disagreement. |
-| Final pass | The implementing agent | Fixes only what the verifier reported, then runs the suite until it passes. |
+| Final pass | The implementing agent | Fixes only what the verifier reported and commits those changes separately. |
 
 A clean review skips the last three steps, and a clean verifier skips the last one. The closing report lists the line counts after each step, every disagreement, and anything the verifier raised that is still open, so the judgement calls reach you instead of blocking the run.
 
@@ -74,13 +74,13 @@ Not with `/implement`: one invocation, one ticket. For a whole spec in one run, 
 
 Not built in. It commits straight to the current branch. Several people find this too eager, because the code lands before they can verify it works. There is no configuration flag and no PR mode. People override it in the invocation ("commit to a branch and open a PR") or by editing their local copy of the skill. When the agent does write the PR, [pr](https://aihero.dev/skills-pr) shapes its body.
 
-**`code-review` says it cannot see my changes.**
+**Can I keep the review out of the run?**
 
-`implement` records the starting commit, commits the ticket's work, and supplies the complete change from that commit to all three reviewers. A standalone branch review uses the committed range from the fixed point to `HEAD`.
+No. The three reviewers each get a fresh context window. They see all implementation commits since the starting SHA, including any simplifier commit, with pre-existing unrelated work excluded. You can run [code-review](https://aihero.dev/skills-code-review) separately for another opinion.
 
 **The run finished with disagreements or open findings in its report. Did it fail?**
 
-No. The review round runs once and nothing in it blocks the commit except a reviewer that failed to report. The implementing agent may disagree with a finding, and the verifier accepts that. The final pass is checked by the test suite, not by another reviewer. Read the closing report and decide which of those items deserve a follow-up ticket.
+A disagreement or an outstanding verifier finding goes into the closing report. An incomplete required review or a failing final suite blocks delivery. Use the report to decide which remaining items deserve follow-up.
 
 **One ticket burned 150k tokens. Am I using it wrong?**
 
@@ -88,13 +88,13 @@ Probably not. The ticket is more likely too big. A run does codebase exploration
 
 **`/implement #2` in a fresh session worked on something completely unrelated.**
 
-The agent resolved `#2` against another numbered list in context, such as a todo file or checklist, rather than the configured tracker. `implement` now fetches a passed reference from the issue tracker and states its title before starting, and asks when the reference is ambiguous. Check that title matches the ticket you meant; passing the issue URL or `owner/repo#2` removes the ambiguity entirely.
+The agent resolved `#2` against another numbered list in context, such as a todo file or checklist, rather than the configured tracker. `implement` now fetches a passed reference (and its spec, if any) from the issue tracker, states the ticket's title before starting, and asks when the reference is ambiguous. Check that title matches the ticket you meant; passing the issue URL or `owner/repo#2` removes the ambiguity entirely.
 
 ## It's working if
 
 - The session opens by reading the ticket or spec and restating what it will build, rather than asking you what to build.
 - You can see an actual `tdd` Skill tool call in the trace, not just tests appearing in the diff.
-- Typechecks and single test files run repeatedly during the run, and the full suite runs once near the end.
+- Focused checks run throughout, and the full suite passes on the final commit.
 - The run reaches a commit on your current branch without you prompting it to carry on.
 - The simplifier's removal is a separate commit, and the closing report gives line counts after each step.
 - Reviewers run once. No second review appears after the fixes, only a single verifier.
@@ -108,7 +108,7 @@ The agent resolved `#2` against another numbered list in context, such as a todo
 grill-with-docs → to-spec → to-tickets → implement → code-review → retro
 ```
 
-Its neighbours are [to-tickets](https://aihero.dev/skills-to-tickets), which produces the tickets it consumes and declares the blocking edges that decide their order; [tdd](https://aihero.dev/skills-tdd), which it drives internally at each seam; and [code-review](https://aihero.dev/skills-code-review), which it runs once inside the review round. It sits downstream of the planning skills and trusts them. It does not re-validate the shape of what it was handed, so a badly-structured map or a horizontally-layered ticket gets built as written.
+Its neighbours are [to-tickets](https://aihero.dev/skills-to-tickets), which produces the tickets it consumes and declares the blocking edges that decide their order; [tdd](https://aihero.dev/skills-tdd), which it drives internally at each seam; and [code-review](https://aihero.dev/skills-code-review), which it runs once inside the review round. It relies on the planning skills to split work into tickets.
 
 That trust is why [wayfinder](https://aihero.dev/skills-wayfinder) merges onto the chain at [to-spec](https://aihero.dev/skills-to-spec) rather than looping its map straight into `implement`. Go straight to `implement` from a map only when the effort turned out small.
 

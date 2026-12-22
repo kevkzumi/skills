@@ -1,6 +1,6 @@
 ## What it does
 
-Three independent [subagents](https://www.aihero.dev/ai-coding-dictionary/subagent) review the change from a fixed point you name. Standards checks the repository's engineering rules. Spec checks the originating issue or [spec](https://www.aihero.dev/ai-coding-dictionary/spec). Reuse & Simplification searches surrounding source and tests for behavior the change implements a second time.
+Three independent [subagents](https://www.aihero.dev/ai-coding-dictionary/subagent) review the change from a fixed point you name through your working tree by default. Standards checks the repository's engineering rules. Spec checks the originating issue or [spec](https://www.aihero.dev/ai-coding-dictionary/spec). Reuse & Simplification searches surrounding source and tests for behavior the change implements a second time.
 
 A processing table can meet its spec and follow the style guide while duplicating the weighing table's keyboard handling. The reuse reviewer can open the unchanged weighing table and identify the handler both tables could use. You see each reviewer's findings and most serious issue separately.
 
@@ -13,11 +13,19 @@ Type `/code-review`, or the agent reaches for it automatically when you ask to r
 | A diff exists and you want to know if it is built right *and* is the right thing | `code-review` |
 | You want bugs hunted in the diff: null paths, races, off-by-one | Claude Code's own built-in review, not this one (see the name clash below) |
 | Nothing is written yet and you want it written test-first | [tdd](https://aihero.dev/skills-tdd) |
-| A whole spec needs building, review included | [implement](https://aihero.dev/skills-implement), which calls this skill itself |
+| A spec with several tickets needs building and review | [implement-spec](https://aihero.dev/skills-implement-spec) |
 | The whole codebase has drifted, not one diff | [improve-codebase-architecture](https://aihero.dev/skills-improve-codebase-architecture) |
 | Something is broken and you do not know why | [diagnosing-bugs](https://aihero.dev/skills-diagnosing-bugs) |
 
-You must supply the fixed point. If you do not, the skill asks for one rather than guessing. Before it spawns anything, it checks that the ref resolves and, for an ordinary branch review, that the diff is not empty, so a mistyped branch name fails in front of you instead of inside the reviewers.
+Choose the commit, branch or tag to compare against. The skill checks that it resolves and that the selected change contains work to review before starting the reviewers.
+
+| Scope | Example | What the reviewers see |
+| --- | --- | --- |
+| Default | `/code-review main` | Changes since the merge base, including commits, staged and unstaged edits and non-ignored new files |
+| Committed only | `/code-review main --committed-only` | The change through the current commit, with source read at that commit |
+| Exclude unrelated work | `/code-review main Exclude my unrelated edits in billing/` | The default scope with the specified edits excluded |
+
+You can also name exclusions in committed-only mode. When ownership is unclear the reviewer asks before proceeding. Your files stay in place.
 
 ## Prerequisites
 
@@ -40,7 +48,7 @@ Step 1 depends on the tracker doc, which [setup-matt-pocock-skills](https://aihe
 | Spec | The relevant spec text and the missing, partial, incorrect or unrequested behavior |
 | Reuse & Simplification | The affected locations, the responsibility they share, and the smallest practical simplification |
 
-Every finding carries a severity of low, medium or high. A low reuse finding is listed only when its simplification removes more lines than it adds. The others are counted in the report and left out, because acting on them grows the change for little gain.
+Reviewers give every actionable finding a severity of low, medium or high, a location, evidence and a recommended fix. Reports scale with the findings without a word limit. The coordinator then filters the reuse report. A low reuse finding is listed only when its simplification removes more lines than it adds. The others are counted in the report and left out, because acting on them grows the change for little gain.
 
 The repository's standards take precedence over the Fowler smell baseline. Reuse rules and simplifications belong to the reuse reviewer. Spec can also verify a requirement that explicitly calls for a shared implementation. Separate workflow rules, independent test expectations and fixtures for older formats are valid reasons to keep code separate.
 
@@ -48,12 +56,11 @@ The repository's standards take precedence over the Fowler smell baseline. Reuse
 
 **It collides with Claude Code's own `/code-review`. What do I do?**
 
-This is the most reported problem with the skill, and it is not fixed. Claude Code ships its own `/code-review`, which does something different: it hunts bugs in the diff, where this one checks spec compliance and repo standards. When you install this library, one of them wins, and which one depends on how you installed:
+Claude Code includes a bundled skill with the same name. Check [how Claude Code resolves matching names](https://code.claude.com/docs/en/skills#resolve-skills-that-share-a-name).
 
-- **Plugin marketplace.** Every skill gets a `mattpocock-skills:` prefix, and the built-in becomes hard to reach at the unqualified name.
-- **Plain skills install.** The local file wins, and this skill shadows the built-in.
-
-One answer is to remove Claude Code's built-in skills entirely. That saves a lot of [context](https://www.aihero.dev/ai-coding-dictionary/context), and the collision stops mattering. The shadowing itself is arguably a Claude Code [harness](https://www.aihero.dev/ai-coding-dictionary/harness) bug (a skill author should be free to name a skill anything), so the other answer is to rename the local copy. `npx skills update` undoes an edit to the frontmatter or a renamed directory. The durable workaround users report is to fork the skill to a new name and drop `code-review` from the managed set. Keep a note of the commit you forked from so you can re-sync by hand.
+- **Plugin.** Type `/mattpocock-skills:code-review` to select the plugin explicitly.
+- **Personal or project skill.** Check `/skills` for the local copy. In a local terminal it takes precedence over the bundled skill for this name.
+- **Optional fallback.** Set [`"disableBundledSkills": true`](https://code.claude.com/docs/en/settings-reference#disablebundledskills) in `~/.claude/settings.json` only if you want to turn off bundled skills and workflows across projects.
 
 **Its sub-agents keep invoking `/code-review` again and spawn more agents.**
 
@@ -61,7 +68,7 @@ Several users have reported nested reviews, including one run with more than 50 
 
 **Should I run it in the same [session](https://www.aihero.dev/ai-coding-dictionary/session) that wrote the code?**
 
-Prefer a fresh one. As one reader put it: "Same context reviewing itself isn't review, it's confirmation bias with a slash command." An agent that reviews in the authoring session has every assumption that shaped the code in its context. An independent reviewer would not have that context. This is also why people ask for [implement](https://aihero.dev/skills-implement) without its built-in review step, because that step runs the review inside the session that just wrote the diff. The independent version is to invoke `/code-review` yourself from a clean session.
+Each reviewer starts in a fresh [context window](https://www.aihero.dev/ai-coding-dictionary/context-window), even when [implement](https://aihero.dev/skills-implement) calls the skill in the authoring session. For an additional independent check, start a new session and supply the same fixed point.
 
 **After every ticket, or once at the end?**
 
@@ -75,10 +82,9 @@ Not without checking. Sub-agent output is a hypothesis, not evidence. One team r
 
 Each fix adds new code to review, and the judgement-call half of the Standards axis gives different results from run to run. One reader described the loop: "/code-review and /improve-code-architecture always find new stuff every time. I implement fixes, rerun these skills, and again and again." There is no convergence guarantee. Treat a pass as a list of leads. Act on the ones with a cited rule behind them, then stop. Do not run it in a loop until it comes back clean, because it never will. [implement](https://aihero.dev/skills-implement) and [implement-spec](https://aihero.dev/skills-implement-spec) run it exactly once for this reason, and hand the fixes to a narrow verifier instead of a second review.
 
-**Does it review my uncommitted work?**
+**Which changes does an automated review cover?**
 
-- A standalone branch review uses `<fixed-point>...HEAD`, which covers committed changes from the merge-base.
-- During implementation, the implementer supplies the full pre-commit change, including new files.
+The implementer records the starting commit and identifies unrelated local work before editing. All reviewers get the same scoped change, including intermediate commits and any simplifier commit. For [implement-spec](https://aihero.dev/skills-implement-spec), each ticket uses its pinned integration commit. The final review uses the run's starting commit and checks the entire spec, even if the net change is empty.
 
 ## It's working if
 

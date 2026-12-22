@@ -11,11 +11,13 @@ The issue tracker should have been provided to you. If not, tell the user to run
 
 ### 1. Pin the fixed point
 
-Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, ask for it.
+Resolve the supplied commit, branch, tag or revision to a commit SHA and pin the current HEAD. Ask for the fixed point if missing. List commits with `git log <fixed-point>..<head> --oneline`. Use the same pinned SHAs and scope for all reviewers.
 
-Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
+- By default, use `git diff --merge-base <fixed-point>` for the net change through the working tree, including staged and unstaged edits. Include non-ignored untracked files from `git ls-files --others --exclude-standard`. Read new files in full.
+- With `--committed-only`, use `git diff <fixed-point>...<head>` and read source at the pinned HEAD. Ignore the index, working edits and untracked files.
+- In either mode, exclude unrelated paths or hunks identified by the user or calling workflow. Preserve the working tree. If ownership is unclear, clarify the boundary before dispatch.
 
-For pre-commit review, use the supplied starting commit and compare the candidate working files against it. Include owned staged, unstaged and untracked changes, along with any intermediate commits. Read new files in full. Confirm the fixed point resolves and there is a change to review. For final integrated validation, review the resulting source against the parent requirements even if the net diff is empty.
+For implementation reviews, use the supplied starting SHA and cover all in-scope commits including simplifier changes. Stop before dispatch on an invalid ref or an empty standalone change after exclusions. For integrated validation, check the resulting source against the parent spec even when the net diff is empty.
 
 ### 2. Identify the spec source
 
@@ -32,7 +34,9 @@ Search the repo for every file that documents how code should be written. When `
 
 ### 4. Dispatch the reviewers
 
-Launch one subagent per brief in parallel. Give each the full change, commit list, review scope (issue or integrated feature), and read-only access to the surrounding source and tests. Each returns its own report under 400 words, with a severity of low, medium or high on every finding. Retry a reviewer that fails or returns an incomplete report once.
+Launch one subagent per brief in parallel. Give each the scoped change, commit list, exclusions, review mode, requirements and read-only access to the corresponding source and tests. For an issue, supply its acceptance criteria as requirements and its parent spec as context. Exclude sibling issues.
+
+Keep each report concise and proportional to the findings. Include every actionable finding with severity (low, medium or high), location, evidence and recommended resolution. Avoid repetition. Never omit a finding to meet a length target. Retry a failed or incomplete reviewer once.
 
 | Reviewer | Include in its prompt |
 | --- | --- |
