@@ -51,3 +51,7 @@ On Codex 0.161.0, the `@mattpocock` marketplace install loads the promoted model
 `@mattpocock` is now the lead route on Codex, Copilot and VS Code, at the cost of a one-time opt-in on Copilot. Claude Code stays on `claude-plugins-official`, as in the 2026-08-05 update, because it auto-updates by default and needs no `marketplace add`.
 
 The version invariant above now applies to every managed route. `npm run version` already keeps it by running `scripts/sync-plugin-version.mjs`. `marketplace.json` has no `version` field, so it can't drift.
+
+## Update, 2026-12-22
+
+The plugin entry in `marketplace.json` now carries a version. This supersedes the last paragraph of the October update. On release, `npm run version` synchronizes both the marketplace entry and `plugin.json` with `package.json`. Run `npm run check-plugin-version` to check both without changing them.

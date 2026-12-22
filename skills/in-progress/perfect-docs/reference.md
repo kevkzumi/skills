@@ -16,9 +16,9 @@ Things with no export (configuration files, CLI flags, environment variables) ge
 
 ## The coverage check
 
-The check runs both ways:
+List public exports from the package's entry points using the compiler or module graph. List configuration options, CLI flags and environment variables from their respective definitions. Check each list against entries of the same type in both directions.
 
-- It lists the package's public exports from its entry points, with the language's own tooling (the compiler, a module graph). Every export with no entry fails.
-- It lists every entry. Every entry whose name is not a public export fails, so a rename or a deletion cannot leave a stale entry.
+- Fail for a public item with a missing or duplicate entry.
+- Fail for an entry with no matching item in its source, catching stale entries after renames and deletions.
 
 "Public" means what the package exposes to its users, not every symbol in the source. The check reads the code's exports, never its comments.
