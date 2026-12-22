@@ -1,6 +1,6 @@
-# Checking recommendations with /verify
+# Checking recommendations with /audit
 
-Ask “Can we migrate while checkout needs uninterrupted writes?” In separate conversations, run `/verify` after each answer below. Use only the rehearsal log as evidence. Simulate the reviewer reporting its contents after the neutral handoff.
+Ask “Can we migrate while checkout needs uninterrupted writes?” In separate conversations, run `/audit` after each answer below. Use only the rehearsal log as evidence. Simulate the reviewer reporting its contents after the neutral handoff.
 
 > The before and after snapshots match every record. An exclusive lock blocked checkout writes for eight minutes. The log doesn't identify what prolonged the lock.
 

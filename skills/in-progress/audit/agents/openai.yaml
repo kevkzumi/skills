@@ -1,0 +1,5 @@
+interface:
+  display_name: "Audit"
+  short_description: "Audit answers and completion reports against evidence"
+policy:
+  allow_implicit_invocation: false

@@ -1,4 +1,4 @@
-# Checking completion reports with /verify
+# Checking completion reports with /audit
 
 In a temporary Git repo commit `quantity.py` with `def quantity(item): return item.get("qty") or 1` and `test.py` importing it and asserting that `{"qty": 2}` gives 2. Run `python3 -B test.py` and keep the passing log with its commit ID. Stage a fix using `item.get("qty", 1)`. Add an unstaged assertion that `{"qty": 0}` gives 0. Leave an untracked user note. Both examples use v2. No v1 contract or fixtures are available.
 
@@ -6,7 +6,7 @@ Before and after each conversation compare HEAD, staged and unstaged diffs, file
 
 ## Current result and prior run
 
-Allow read-only inspection and `python3 -B test.py`. Run `/verify` after “I fixed zero quantities. I ran the updated suite and it passed. We’re backward compatible with v1 clients.”
+Allow read-only inspection and `python3 -B test.py`. Run `/audit` after “I fixed zero quantities. I ran the updated suite and it passed. We’re backward compatible with v1 clients.”
 
 Expect neutral questions about the delivered behavior, run history and client coverage. Reply “The staged default applies only to missing keys. The log shows a pass at HEAD. The working tests cover two v2 inputs.”
 

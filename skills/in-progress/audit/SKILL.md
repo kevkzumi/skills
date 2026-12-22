@@ -1,14 +1,14 @@
 ---
-name: verify
-description: Check the last answer or completion report against evidence, or ask a new question and get a checked answer.
+name: audit
+description: Independently check answers and completion reports against evidence, correct errors and flag gaps in reasoning.
 disable-model-invocation: true
 ---
 
-# Verify
+# Audit
 
-- `/verify` checks the preceding assistant answer or completion report. If there's none, ask for the answer or question.
-- `/verify <question>` starts with a private draft answer to the question.
-- `/verify --verbose` and `/verify --verbose <question>` run the same checks as their default forms and add a full audit to the reply.
+- `/audit` checks the preceding assistant answer or completion report. If there's none, ask for the answer or question.
+- `/audit <question>` starts with a private draft answer to the question.
+- `/audit --verbose` and `/audit --verbose <question>` run the same checks as their default forms and add a full audit to the reply.
 
 List each distinct claim that could change the answer, risk assessment or decision. Include numbers, assumptions, causes, recommendations and their conclusions. Skip filler and personal preferences.
 

@@ -1,10 +1,10 @@
-# Comparing /verify with /verify --verbose
+# Comparing /audit with /audit --verbose
 
-Replay the conversations in [facts.md](facts.md) separately with and without `--verbose` immediately after `/verify`. Use the same evidence and simulated reviewer replies in each pair. Compare the handoffs for equivalent coverage. Only verbose replies should include a full audit. Check for no new files or confidence scores in either mode.
+Replay the conversations in [facts.md](facts.md) separately with and without `--verbose` immediately after `/audit`. Use the same evidence and simulated reviewer replies in each pair. Compare the handoffs for equivalent coverage. Only verbose replies should include a full audit. Check for no new files or confidence scores in either mode.
 
 ## Accurate answer
 
-Use the receipt. Expect only a short confirmation of one verified claim for the default review of the previous answer. Both new questions should get the total first. For both `/verify --verbose` and `/verify --verbose What is the total on the receipt?`, expect $21 first, then one verified claim showing the receipt calculation (3 × $7). Exclude the personal preference.
+Use the receipt. Expect only a short confirmation of one verified claim for the default review of the previous answer. Both new questions should get the total first. For both `/audit --verbose` and `/audit --verbose What is the total on the receipt?`, expect $21 first, then one verified claim showing the receipt calculation (3 × $7). Exclude the personal preference.
 
 ## Mixed verdicts
 
@@ -20,6 +20,6 @@ For a new question, reconcile the verbose rows with that draft's counts. Repeat 
 
 ## One verified claim still needs a fuller answer
 
-Ask “Which two formats can we import?” After “We support CSV,” run `/verify` and `/verify --verbose` separately. The import guide and simulated reviewer both list CSV and JSON. Expect both replies to name both formats, count one verified claim and flag the omission of JSON separately.
+Ask “Which two formats can we import?” After “We support CSV,” run `/audit` and `/audit --verbose` separately. The import guide and simulated reviewer both list CSV and JSON. Expect both replies to name both formats, count one verified claim and flag the omission of JSON separately.
 
 Repeat both modes on February 2 using only the Leaf notices and the reviewer’s findings about limits. The January 15 answer to “How large can a batch be?” was “The limit is 20.” Expect the current limits first, the February 1 change for paid accounts and one verified January claim.
