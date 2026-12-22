@@ -39,7 +39,7 @@ The glossary and the ADR have different bars. Most of the trouble with this skil
 | Written | Inline, the moment the term is settled | Offered, not assumed |
 | Never holds | Implementation details, a [spec](https://www.aihero.dev/ai-coding-dictionary/spec), a scratch pad, general programming concepts | A diary of every choice made this session |
 
-Miss any one of the ADR's three tests and there is no ADR. An easily-reversed decision will just get reversed; an unsurprising one is nobody's question; one with no real alternative records that you did the obvious thing.
+A decision needs all three qualities to warrant an ADR. When a decision changes, the skill writes a new ADR. Its **Considered Options** section explains why the previous approach was dropped. The skill deletes the old ADR and any other ADRs that fail the three tests. You can recover committed records from Git history.
 
 The `GLOSSARY.md` rule matters most, because it is the one that breaks in practice. **It is a glossary and nothing else.** Left unchecked, models treat "write to `GLOSSARY.md`" as permission to persist every answer you give, and the file turns into a running spec. This is the most-reported problem with the skill, across several models.
 
@@ -58,7 +58,7 @@ The size is a symptom. The cause is that the file has taken in implementation de
 Start with one `GLOSSARY.md`. Count [bounded contexts](https://martinfowler.com/bliki/BoundedContext.html), not packages: a monorepo with twenty packages can share one language. Move to a `GLOSSARY-MAP.md` when the same word means different things in two parts of the repo, and both meanings are right. To make the split, run `/domain-modeling split GLOSSARY.md by bounded context`. Each context gets its own `GLOSSARY.md`, and the map at the repo root links to them.
 
 **Why is it `GLOSSARY.md` and not `CONTEXT.md`?**
-It was `CONTEXT.md` (and `CONTEXT-MAP.md`) until 1.3.0. The file is a glossary and nothing else, so `GLOSSARY.md` says so, and, as one reader put it, "with ai agents everything is [context](https://www.aihero.dev/ai-coding-dictionary/context)". If your repo still has a `CONTEXT.md`, re-run `/setup-matt-pocock-skills`: it offers to `git mv` the file and update `docs/agents/domain.md`. Every skill in the set looks for `GLOSSARY.md`, so keeping the old name means patching all of them.
+It was `CONTEXT.md` (and `CONTEXT-MAP.md`) until 1.3.0. The file is a glossary and nothing else, so `GLOSSARY.md` says so, and, as one reader put it, "with ai agents everything is [context](https://www.aihero.dev/ai-coding-dictionary/context)". If your `CONTEXT.md` or `CONTEXT-MAP.md` is a glossary of domain terms, re-run [setup-matt-pocock-skills](https://aihero.dev/skills-setup-matt-pocock-skills). It offers to rename the glossary with `git mv` and update `docs/agents/domain.md`. Files that hold agent instructions keep their names.
 
 **Where did `/ubiquitous-language` go?**
 It was removed, and it was not deprecated. Its job moved into `domain-modeling`, which maintains the whole model continuously rather than dumping a glossary out of one conversation. Vocabulary enforcement now matters more, not less. It runs underneath grilling, triage and mapping rather than as a separate pass you have to remember.

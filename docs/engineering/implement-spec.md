@@ -33,7 +33,7 @@ The coordinator checks the tickets against the parent spec for gaps and contradi
 | Review one ticket | The merger brings the ticket up to the pinned integration commit and checks it. After simplification, Standards, Spec, and Reuse & Simplification review the change once, including conflict resolutions. |
 | Resolve findings | A fresh implementer fixes or explains each finding. A verifier checks the fixes. A final pass addresses only what the verifier reports. Disagreements and outstanding findings stay visible. |
 | Integrate | The merger fast-forwards the integration branch. Each merge releases dependent tickets while other implementers keep building. |
-| Validate | After the suite passes, the same review round covers the combined change from the starting SHA against the full parent spec. The merger reruns the suite on the final commit. Incomplete reviews and failing tests block delivery. |
+| Validate | After the suite passes, [code-review](https://aihero.dev/skills-code-review) runs in committed-only mode as part of the integrated review round. It checks all changes since the starting SHA against the full parent spec. The merger reruns the suite on the final commit. Incomplete reviews and failing tests block delivery. |
 
 The coordinator saves each ticket’s findings, resolutions, review outcomes and verification result (or reason for skipping) outside its worktree. A resumed run can rebuild the report even after cleanup. Dropped findings appear only as a count.
 

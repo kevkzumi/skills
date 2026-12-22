@@ -2,4 +2,4 @@
 "mattpocock-skills": patch
 ---
 
-setup-matt-pocock-skills: only offer to rename a `CONTEXT.md` that is a glossary, and edit a symlinked `CLAUDE.md`/`AGENTS.md` through its target. Thanks @kashman001.
+`setup-matt-pocock-skills` offers to rename `CONTEXT.md` only when it contains a glossary. Thanks @kashman001.
