@@ -8,6 +8,7 @@ disable-model-invocation: true
 
 - `/verify` checks the preceding assistant answer or completion report. If there's none, ask for the answer or question.
 - `/verify <question>` starts with a private draft answer to the question.
+- `/verify --verbose` and `/verify --verbose <question>` run the same checks as their default forms and add a full audit to the reply.
 
 List each distinct claim that could change the answer, risk assessment or decision. Include numbers, assumptions, causes, recommendations and their conclusions. Skip filler and personal preferences.
 
@@ -65,6 +66,11 @@ Assess the findings against evidence, make at most one further round of correcti
 
 ## Reply in chat
 
-Give the checked answer first and make clear which review was independent. Follow with concise counts by verdict for the original material claims, material corrections and their evidence, omissions, remaining uncertainties and review limitations. Skip confidence scores. Keep results in chat unless the user requests an artifact.
+Keep results in chat unless the user explicitly requests an artifact. Skip confidence scores.
 
-Always answer a new question. For a previous answer, give only a short confirmation with the verified count if an independent reviewer verified every material claim and there are no material omissions or review limitations.
+Always answer a new question. For a previous answer in default mode, give only a short confirmation with the verified count if every material claim was independently verified and there are no material omissions, material changes in the facts since the answer or review limitations.
+
+In all other cases, give the checked answer first, then counts by verdict for the original material claims. Explain material omissions, missing evidence, remaining uncertainty, unresolved disagreements and any limits on independent review. Make clear which checks were independent.
+
+- By default, briefly summarize material corrections and their evidence.
+- With `--verbose`, include the full audit even for an accurate previous answer. Show one row per original material claim from the previous answer or private draft. Give the claim, verdict, verification method, evidence source or observed result and any correction. Check that the rows match the counts for each verdict. Never count revisions as additional claims.
