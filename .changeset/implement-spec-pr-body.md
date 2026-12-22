@@ -2,4 +2,4 @@
 "mattpocock-skills": patch
 ---
 
-`implement-spec` now rewrites the PR body before marking the PR ready, instead of leaving the placeholder it opened with. Thanks to @JayYa.
+`implement-spec` refreshes the draft PR description with the delivered changes and test evidence, preserving human additions and issue closing references. Thanks to @JayYa.
