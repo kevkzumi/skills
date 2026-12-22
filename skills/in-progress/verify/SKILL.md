@@ -47,7 +47,21 @@ Assign each original material claim one verdict.
 | Unsupported | The evidence falls short. Explain the gap and qualify or remove the assertion. |
 | Speculative | Keep useful hypotheses or predictions clearly labelled. |
 
-When a premise changes, revisit every conclusion and recommendation that depends on it. Change only what the evidence warrants. Preserve the original tone, supported facts and useful labelled speculation.
+## Resolve disagreements
+
+Check every objection against the underlying evidence. Reject unsupported fixes and preserve accurate content. Neither a vote nor higher reasoning effort settles a claim.
+
+Before revising, add read-only reviewers only when a focused check could clarify conflicting evidence, a consequential open question or a distinct specialist issue. Use the same neutral handoff in a fresh context window for each. Raise reasoning effort where supported and useful for difficult, consequential unresolved questions.
+
+If a disagreement persists, explain what each source supports, how the uncertainty affects the answer and what evidence would settle it.
+
+## Recheck corrections
+
+When a premise changes, update every dependent conclusion and recommendation only as far as the evidence warrants. Preserve the original tone, supported facts and useful labelled speculation.
+
+If you revised the answer, request **one** independent check in a fresh context window. Use the same read-only evidence checks and self-review fallback. Ask the reviewer to check the revised claims and affected conclusions for new errors.
+
+Assess the findings against evidence, make at most one further round of corrections, then stop. Disclose remaining uncertainty, any unavailable review and which final changes received no independent check.
 
 ## Reply in chat
 
