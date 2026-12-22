@@ -1,0 +1,5 @@
+interface:
+  display_name: "Verify"
+  short_description: "Check the last answer or ask a question and get a checked answer"
+policy:
+  allow_implicit_invocation: false
