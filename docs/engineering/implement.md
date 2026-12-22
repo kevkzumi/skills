@@ -52,7 +52,7 @@ Review happens once. A run that reviews, fixes and reviews again keeps finding n
 | Verify | One fresh, read-only subagent | Checks that each fix resolved its finding and broke nothing. It accepts every disagreement. |
 | Final pass | The implementing agent | Fixes only what the verifier reported and commits those changes separately. |
 
-A clean review skips the last three steps, and a clean verifier skips the last one. The closing report lists the line counts after each step, every disagreement, and anything the verifier raised that is still open, so the judgement calls reach you instead of blocking the run.
+A clean review skips the last three steps, and a clean verifier skips the last one. The closing report lists the line counts for the in-scope commits after each step, every disagreement, and anything the verifier raised that is still open, so the judgement calls reach you instead of blocking the run.
 
 ## Pre-agreed seams
 

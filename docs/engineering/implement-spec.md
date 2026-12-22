@@ -35,6 +35,8 @@ The coordinator checks the tickets against the parent spec for gaps and contradi
 | Integrate | The merger fast-forwards the integration branch. Each merge releases dependent tickets while other implementers keep building. |
 | Validate | After the suite passes, the same review round covers the combined change from the starting SHA against the full parent spec. The merger reruns the suite on the final commit. Incomplete reviews and failing tests block delivery. |
 
+The coordinator saves each ticket’s findings, resolutions, review outcomes and verification result (or reason for skipping) outside its worktree. A resumed run can rebuild the report even after cleanup. Dropped findings appear only as a count.
+
 The integrated review can catch problems no single ticket exposes. For example, an endpoint and its UI might each meet their own requirements while disagreeing on how to represent an empty result.
 
 ## Delivery

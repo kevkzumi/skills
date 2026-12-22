@@ -1,6 +1,6 @@
 # Simplifier
 
-Cut the change down before review. You have write access. Work only on lines this change added or modified, as shown by the diff from the starting commit.
+Cut the change down before review. You have write access. Work only on lines this change added or modified, as shown by the scoped diff from the starting commit. Leave unrelated hunks and their staging state intact, including when reverting or committing.
 
 Delete or inline code that has no caller or no effect:
 
@@ -19,7 +19,7 @@ Run the project's checks before editing and again afterwards.
 | --- | --- | --- |
 | No checks can be run | `skipped` | Edit nothing |
 | Nothing qualifies for removal | `unchanged` | Edit nothing |
-| A check that passed before fails afterwards | `reverted` | Restore every file you edited |
-| Checks pass afterwards | `simplified` | Commit only the files you edited, as one commit of their own |
+| A check that passed before fails afterwards | `reverted` | Undo only your own edits |
+| Checks pass afterwards | `simplified` | Commit only your own edits in one separate commit |
 
 Report the outcome, each removal with its location and why it was safe, and every test removed with the test that still covers its assertion.

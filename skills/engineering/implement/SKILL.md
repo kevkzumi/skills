@@ -14,10 +14,10 @@ Record the starting SHA before any edits. Identify pre-existing changes, includi
 
 Call the Skill tool with "tdd" where possible, at pre-agreed seams.
 
-Typecheck regularly and run focused tests while building. Commit the implementation to the current branch. Take it through one mandatory review round. After each step, note `git diff --shortstat <starting SHA>` for the scoped change.
+Typecheck regularly and run focused tests while building. Commit the implementation to the current branch. Take it through one mandatory review round. After each step, record lines added and removed with `git diff --shortstat <starting SHA> HEAD`. Apply the same path exclusions as the review. If only part of a file belongs to the change, count just the in-scope hunks.
 
-1. **Simplify.** Start a fresh-context subagent with the [simplifier brief](../code-review/references/simplifier.md), the starting commit and write access. Note its outcome.
-2. **Review.** Call the Skill tool with "code-review" with the starting SHA, requirements, parent context and exclusions. Cover every implementation commit since that SHA, including the simplifier's commit. If it reports an incomplete review, stop and ask the user. With no findings, go to the report.
+1. **Simplify.** Start a fresh-context subagent with the [simplifier brief](../code-review/references/simplifier.md), the starting commit, scoped diff, exclusions and write access. Note its outcome.
+2. **Review.** Call the Skill tool with "code-review" with `--committed-only`, the starting SHA, requirements, parent context and exclusions. Cover every implementation commit since that SHA, including the simplifier's commit. If it reports an incomplete review, stop and ask the user. With no findings, go to the report.
 3. **Fix.** Answer every finding under the [fixing rules](../code-review/references/fixing.md). Rerun the checks and commit fixes separately. If every answer is a disagreement, go to the report.
 4. **Verify.** Start one fresh-context, read-only subagent with the [verifier brief](../code-review/references/verifier.md), the three reports, your answers and the diff of the fixes. Retry it once if it fails, then stop and ask the user. With a clean report, go to the report.
 5. **Final pass.** Fix only what the verifier reported, under the same fixing rules. Run relevant checks and commit these fixes separately.

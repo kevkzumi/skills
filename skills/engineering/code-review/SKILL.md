@@ -11,10 +11,10 @@ The issue tracker should have been provided to you. If not, tell the user to run
 
 ### 1. Pin the fixed point
 
-Resolve the supplied commit, branch, tag or revision to a commit SHA and pin the current HEAD. Ask for the fixed point if missing. List commits with `git log <fixed-point>..<head> --oneline`. Use the same pinned SHAs and scope for all reviewers.
+Resolve the supplied commit, branch, tag or revision to a commit SHA and pin the current HEAD. Ask for the fixed point if missing. List commits with `git log <fixed-point>..<head> --oneline`. Capture the scoped change once for all reviewers. If HEAD moves during capture, stop and confirm the review target.
 
 - By default, use `git diff --merge-base <fixed-point>` for the net change through the working tree, including staged and unstaged edits. Include non-ignored untracked files from `git ls-files --others --exclude-standard`. Read new files in full.
-- With `--committed-only`, use `git diff <fixed-point>...<head>` and read source at the pinned HEAD. Ignore the index, working edits and untracked files.
+- With `--committed-only`, use `git diff <fixed-point>...<head>` and read source, tests and repository guidance at the pinned HEAD. Ignore the index, working edits and untracked files.
 - In either mode, exclude unrelated paths or hunks identified by the user or calling workflow. Preserve the working tree. If ownership is unclear, clarify the boundary before dispatch.
 
 For implementation reviews, use the supplied starting SHA and cover all in-scope commits including simplifier changes. Stop before dispatch on an invalid ref or an empty standalone change after exclusions. For integrated validation, check the resulting source against the parent spec even when the net diff is empty.
