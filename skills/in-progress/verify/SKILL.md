@@ -25,15 +25,21 @@ If a fresh reviewer is unavailable (including a harness that can only fork this 
 
 Inspect what the evidence actually establishes. Agreement alone proves nothing. Distinguish what was true when the answer was given from what changed later. Date the change and give the current answer.
 
+After the factual check, read the full answer. Does each conclusion follow? Test hidden assumptions and causal links against alternative explanations and relevant exceptions.
+
+Flag omissions separately only when they materially change the answer, decision, recommendation or risk assessment. Explain what's missing and why it matters. Skip unrelated improvements.
+
 Assign each original material claim one verdict.
 
 | Verdict | What to do |
 | --- | --- |
 | Verified | The evidence supports it. Keep it. |
 | False | Credible evidence contradicts it. Correct it and cite the evidence. |
-| Misleading | Framing or missing context changes the meaning. Restore the qualification or revise the conclusion. |
+| Misleading | Framing, a faulty inference or missing context changes the meaning. Restore the qualification or revise the conclusion. |
 | Unsupported | The evidence falls short. Explain the gap and qualify or remove the assertion. |
 | Speculative | Keep useful hypotheses or predictions clearly labelled. |
+
+When a premise changes, revisit every conclusion and recommendation that depends on it. Change only what the evidence warrants. Preserve the original tone, supported facts and useful labelled speculation.
 
 ## Reply in chat
 
