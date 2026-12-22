@@ -1,5 +1,5 @@
 interface:
   display_name: "Verify"
-  short_description: "Check the last answer or ask a question and get a checked answer"
+  short_description: "Fact-check answers and completion reports in chat"
 policy:
   allow_implicit_invocation: false

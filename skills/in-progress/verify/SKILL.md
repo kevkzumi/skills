@@ -1,15 +1,17 @@
 ---
 name: verify
-description: Check the last answer against evidence or ask a new question and get a checked answer in chat.
+description: Check the last answer or completion report against evidence, or ask a new question and get a checked answer.
 disable-model-invocation: true
 ---
 
 # Verify
 
-- `/verify` checks the preceding assistant answer. If there's none, ask for the answer or question.
+- `/verify` checks the preceding assistant answer or completion report. If there's none, ask for the answer or question.
 - `/verify <question>` starts with a private draft answer to the question.
 
 List each distinct claim that could change the answer, risk assessment or decision. Include numbers, assumptions, causes, recommendations and their conclusions. Skip filler and personal preferences.
+
+Preserve existing edits. Neither you nor any reviewer should change the work, repair defects or commit. Pass these limits and the user's execution constraints to every reviewer. Run only safe, authorized checks. Obtain any additional permission needed before running a check. Never repeat a consequential action such as a deployment to prove it happened.
 
 ## Get independent findings
 
@@ -20,6 +22,12 @@ Give the reviewer only the user's question, relevant constraints, accessible evi
 Ask for sources or observed results, relevant exceptions, counterexamples and gaps. Match the evidence to the claim. Use official documentation for APIs, source code for implementation details, independent calculations for numbers, original studies for scientific claims and dated authoritative sources for changing facts.
 
 If a fresh reviewer is unavailable (including a harness that can only fork this conversation), fails or leaves gaps, do the same evidence checks yourself for the affected claims. Prominently label that work **Self-review** and say why. Identify each check that could not run and the reason. Never treat a failed or incomplete check as a pass.
+
+## Check completion reports
+
+Compare each reported change with the delivered work. Inspect the relevant source and diffs, including staged, unstaged and untracked work. Check logs and test results against the revision and inputs they covered. If current evidence is missing or stale, reproduce the relevant check when safe and authorized.
+
+Report each check’s outcome, distinguishing prior results from runs during review. Separately describe which behaviors the assertions cover. Call out failures, stale results, skipped checks and missing permissions. A new pass cannot prove an earlier run. For example, passing tests for current clients leave backward compatibility unsupported without evidence about older clients.
 
 ## Compare with the original
 
