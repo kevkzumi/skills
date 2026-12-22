@@ -36,7 +36,8 @@ report = {"axis": axis, "complete": True, "verdict": "clean", "findings": [], "s
 mode = os.environ.get("REVIEW_MODE")
 if mode == "findings" and axis == "spec":
     report.update(verdict="findings", findings=[{"severity": "high", "description": "Missing feature",
-        "evidence": "existing.txt:1", "reference": "Spec requires the requested feature"}])
+        "evidence": "Only a placeholder is present.", "reference": "Spec requires the requested feature",
+        "location": "existing.txt:1", "recommendation": "Implement the requested feature."}])
 if mode in ("authentication", "model-unavailable"):
     print(mode, file=sys.stderr)
     sys.exit(1)
@@ -93,6 +94,11 @@ class ProviderHandoffTests(unittest.TestCase):
             self.assertEqual(args[args.index("-a") + 1], "never")
             self.assertIn("--ephemeral", args)
             self.assertIn("--skip-git-repo-check", args)
+            if axis in ("standards", "spec"):
+                schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_text())
+                fields = schema["properties"]["findings"]["items"]["required"]
+                self.assertIn("location", fields)
+                self.assertIn("recommendation", fields)
             self.assertNotIn("-m", args)
             disabled = [args[i + 1] for i, value in enumerate(args) if value == "--disable"]
             for integration in ("hooks", "plugins", "apps", "multi_agent", "browser_use", "computer_use", "image_generation"):
@@ -124,6 +130,8 @@ class ProviderHandoffTests(unittest.TestCase):
         self.assertEqual(finding["kind"]["enum"], ["unresolved", "regression"])
         self.assertEqual(capture["files"], {"existing.txt": "fixed implementation\n"})
         self.assertEqual(capture["prompt"]["findings"][0]["severity"], "high")
+        self.assertEqual(capture["prompt"]["findings"][0]["location"], "existing.txt:1")
+        self.assertEqual(capture["prompt"]["findings"][0]["recommendation"], "Implement the requested feature.")
         state = json.loads((self.session / "workflow.json").read_text())
         self.assertEqual(state["verification"]["tool"], "codex")
         reuse = json.loads((Path(state["review"]["artifacts"]) / "reuse-schema.json").read_text())

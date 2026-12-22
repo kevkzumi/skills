@@ -47,9 +47,15 @@ if mode == "flaky" and not (log / (axis + ".failed-once")).exists():
     (log / (axis + ".failed-once")).write_text("first attempt")
     print("transient failure", file=sys.stderr)
     sys.exit(1)
-if mode == "findings" and axis == "spec":
-    report.update(verdict="findings", findings=[{"severity": "medium", "description": "Missing feature",
-        "evidence": "existing.txt:1", "reference": "Spec requires the requested feature"}])
+if (mode in ("findings", "invalid-severity") and axis == "spec") or (
+        mode in ("missing-location", "missing-recommendation") and axis in ("standards", "spec")):
+    finding = {"severity": "material" if mode == "invalid-severity" else "medium",
+               "description": "Missing feature", "evidence": "The file contains only a placeholder.",
+               "reference": "Required feature", "location": "existing.txt:1",
+               "recommendation": "Replace the placeholder with the requested feature."}
+    if mode.startswith("missing-"):
+        del finding[mode.split("-")[1]]
+    report.update(verdict="findings", findings=[finding])
 if mode in ("reuse-mixed", "reuse-all-dropped") and axis == "reuse":
     def reuse_finding(severity, effect):
         return {"severity": severity, "description": severity + " finding that " + effect,
@@ -59,9 +65,6 @@ if mode in ("reuse-mixed", "reuse-all-dropped") and axis == "reuse":
     if mode == "reuse-mixed":
         wanted = [("low", "adds"), ("low", "removes"), ("medium", "adds")]
     report.update(verdict="findings", findings=[reuse_finding(*item) for item in wanted])
-if mode == "invalid-severity" and axis == "spec":
-    report.update(verdict="findings", findings=[{"severity": "material", "description": "Missing feature",
-        "evidence": "existing.txt:1", "reference": "Spec requires the requested feature"}])
 if mode == "counterpart" and axis == "reuse":
     source = pathlib.Path(prompt["scope"]["source"])
     existing = (source / "weighing.py").read_text()
@@ -208,6 +211,23 @@ class HandoffTests(unittest.TestCase):
             self.assertNotIn("diff", capture["prompt"]["scope"])
             self.assertEqual(capture["patch_sha256"], hashlib.sha256(patch).hexdigest())
         self.assertTrue(self.run_cli("gate", "--session", str(self.session))["allowed"])
+
+    def test_findings_without_a_location_or_recommendation_are_retried_then_blocked(self):
+        for mode in ("missing-location", "missing-recommendation"):
+            with self.subTest(mode=mode):
+                self.session = self.root / mode
+                (self.repo / "existing.txt").write_text("before\n")
+                self.begin()
+                (self.repo / "existing.txt").write_text("implementation\n")
+                self.env["REVIEW_MODE"] = mode
+                result = self.review(expected=2)
+                for axis in ("standards", "spec"):
+                    report = result["reviews"][axis]
+                    self.assertFalse(report["complete"])
+                    self.assertTrue(report["retried"])
+                    self.assertIn("required field", report["error"])
+                self.assertEqual(result["reviews"]["reuse"]["verdict"], "clean")
+                self.assertIn("incomplete", result["error"])
 
     def test_findings_and_incomplete_reviews_never_allow_completion(self):
         for mode in ("findings", "contradiction", "incomplete", "wrong-axis", "invalid-finding",

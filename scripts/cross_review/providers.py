@@ -16,7 +16,9 @@ def finding_fields(axis):
     if axis == VERIFY:
         return ("kind", "prior", "description", "evidence", "reference")
     common = ("severity", "description", "evidence", "reference")
-    return (*common, "simplification", "line_effect") if axis == "reuse" else common
+    if axis == "reuse":
+        return (*common, "simplification", "line_effect")
+    return (*common, "location", "recommendation")
 
 
 def dropped(axis, finding):

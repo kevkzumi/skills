@@ -102,8 +102,7 @@ def run(session, scope, directory, spec, standards, timeout, skip_reason=None):
             "instructions": "Examine all changes listed in scope.paths using the supplied patch and frozen source. "
                 "When scope.history_file is present, use its commit subjects and changed paths to trace work "
                 "across issues. Findings must include a severity of low, medium or high, a description, "
-                "location, evidence, a source or spec reference and a recommended resolution. "
-                "Include the location and recommendation in the existing fields. " + COMMON,
+                "evidence and a source or spec reference. " + COMMON,
         }
         if axis == "spec":
             prompts[axis]["spec"] = spec
@@ -115,6 +114,11 @@ def run(session, scope, directory, spec, standards, timeout, skip_reason=None):
                 "description, supporting behavior in evidence, and the smallest practical change in simplification. "
                 "Set line_effect to removes when that change deletes more lines than it adds, adds when it adds "
                 "more, and neutral otherwise."
+            )
+        else:
+            prompts[axis]["instructions"] += (
+                " For each finding, give the affected path and line or missing path in location "
+                "and the proposed fix in recommendation."
             )
     with ThreadPoolExecutor(max_workers=len(prompts)) as executor:
         futures = {axis: executor.submit(attempt, session["author"], axis, prompt, directory, timeout, session.get("reviewer_model"))
