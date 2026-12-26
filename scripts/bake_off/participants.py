@@ -130,7 +130,7 @@ def call(tool, name, stage, prompt, schema, screenshots=(), *, scratch=None):
                                                  object_pairs_hook=unique_fields if stage == "judge" else None)
             if status != 0:
                 raise provider_cli.ProviderError("Provider failure.", metadata)
-        except (OSError, ValueError) as error:
+        except ValueError as error:
             reason = str(error) if isinstance(error, provider_cli.ProviderError) else "Provider failure."
             if status is None:
                 reason = "Timeout."
