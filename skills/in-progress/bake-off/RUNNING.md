@@ -115,6 +115,22 @@ Each attempt has the original stage timeout. A timeout or other transient failur
 
 `--continue` removes all failed contestants and requires at least two successful distinct models. The launcher schedules a balanced vote only after the final roster has valid entries. `--pause` leaves the decision open (exit 2). `--cancel` ends the run permanently without voting. Neither command sends prompts. Results include the choices under `changes` and timings, errors and available usage under `attempts`.
 
+### Judge recovery
+
+At `judge`, a timeout or transient failure gets one automatic retry with the same ten-minute limit. Rate limits, billing problems and invalid ballots go directly to replacement. Check `failed_models` and `failures` and review current eligibility and billing without calling a judge.
+
+```sh
+python3 "$runner" resume --session "$id" --preflight
+```
+
+If no eligible replacement is available, leave the run paused with `resume --session "$id" --pause`. Once the user chooses a new model for each failed slot and authorizes spending, repeat `--replace` once per failure in a single command.
+
+```sh
+python3 "$runner" resume --session "$id" --replace E2 "$replacement" --authorize-spend
+```
+
+Each replacement gets the original slot's labels and ordered anonymous evidence in a fresh session. Other ballots stay private. The launcher never repeats successful calls. It publishes results only after every slot has one valid ballot. Read `changes` for judge substitutions, `attempts` for available identity and usage details and `ballots` for the judges whose votes counted. A null `self_rank` means that judge had no entry.
+
 ### Separate live smoke scenario
 
 Manual only. This consumes model usage. Automated tests run offline and leave real provider enforcement and live completion unverified.

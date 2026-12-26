@@ -34,6 +34,10 @@ def object_schema(properties):
     return dict(type="object", properties=properties, required=list(properties), additionalProperties=False)
 
 
+def model_for(task):
+    return task["judge"] if "judge" in task else task["model"]
+
+
 def request(state, stage, task):
     prompt = dict(stage=stage, brief=state["brief"])
     if stage == "judge":
@@ -148,8 +152,7 @@ def call(tool, name, stage, prompt, schema, screenshots=(), *, scratch=None):
             reason = str(error) if isinstance(error, provider_cli.ProviderError) else "Provider failure."
             if status is None:
                 reason = TIMED_OUT
-            if stage != "judge":
-                reason = failure(out, err, reason)
+            reason = failure(out, err, reason)
             raise provider_cli.ProviderError(reason, getattr(error, "metadata", None)) from None
         # Headless Antigravity may soft-deny an action and still exit successfully.
         if tool == "agy" and (metadata.get("tool_attempted") or "denied" in err.lower()):

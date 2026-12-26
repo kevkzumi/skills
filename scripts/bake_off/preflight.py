@@ -223,11 +223,11 @@ def recheck(state, tasks):
     """Check only participants about to make another call under the original consent."""
     choices = {}
     for task in tasks:
-        tool, name = task["model"].split(":")
+        tool, name = participants.model_for(task).split(":")
         choices[name.casefold()] = tool
     providers = {tool: inspect(tool, state["brief"]["mode"], choices) for tool in set(choices.values())}
     for task in tasks:
-        tool, name = task["model"].split(":")
+        tool, name = participants.model_for(task).split(":")
         info = providers[tool]
         try:
             check_model(tool, name, info)
@@ -238,7 +238,7 @@ def recheck(state, tasks):
             task["error"] = str(error)
 
 
-def authorize(brief, models, spend, *, outstanding_judges=None):
+def distinct_choices(models):
     choices = {}
     for model in models:
         tool, _, name = model.partition(":")
@@ -252,6 +252,11 @@ def authorize(brief, models, spend, *, outstanding_judges=None):
         if choices.get(alias) == "claude" and any(
                 alias in re.split(r"[-./_]", name) for name in choices if name != alias):
             raise ValueError("Choose exact model names to confirm distinct models in the same family.")
+    return choices
+
+
+def authorize(brief, models, spend, *, outstanding_judges=None):
+    choices = distinct_choices(models)
     if not spend:
         raise ValueError("Billing or overages uncertain. Obtain explicit spend authorization.")
     report = inventory(brief, choices)

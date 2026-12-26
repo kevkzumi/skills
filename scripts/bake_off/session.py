@@ -157,7 +157,7 @@ def phase(directory, state, tasks, scratch):
                 break
             if not needs_call(stage, task):
                 continue
-            model = task["judge"] if stage == "judge" else task["model"]
+            model = participants.model_for(task)
             prompt, schema = participants.request(state, stage, task)
             tool, name = model.split(":")
             attempt = dict(provider_cli.identity(tool, name), slot=key, stage=stage, usage=None,
@@ -183,7 +183,7 @@ def phase(directory, state, tasks, scratch):
             except provider_cli.ProviderError as error:
                 attempt.update(error.metadata)
                 attempt["error"] = str(error)
-                if stage != "judge" and not retried and attempt["error"] in participants.RETRYABLE:
+                if not retried and attempt["error"] in participants.RETRYABLE:
                     task["retrying"] = True
                 else:
                     task["error"] = attempt["error"]
@@ -290,33 +290,40 @@ def status(state):
     return dict(session=state["session"], stage=state["stage"], objective=state["brief"]["objective"],
                 models=state["roster"], completed=completed, remaining=remaining,
                 pending_validation=pending, next=operation, failures=failures,
-                failed_models={key: entries[key]["model"] for key in failures} if not slots else {})
+                failed_models={key: participants.model_for((slots or entries)[key]) for key in failures})
 
 
-def recover_contestants(state, failures, *, retry, replace, drop_failed):
-    entries = state["entries"]
+def recover(state, tasks, failures, *, retry, replace, drop_failed):
     changes = state.setdefault("changes", [])
     if drop_failed:
         if not failures:
             raise ValueError("No failed contestants to drop. Resume without --continue.")
-        if sum(is_complete(state["stage"], e) for e in entries.values()) < 2:
+        if sum(is_complete(state["stage"], e) for e in tasks.values()) < 2:
             raise ValueError("At least two successful contestants required.")
         for key in failures:
-            changes.append(dict(action="drop", slot=key, model=entries.pop(key)["model"]))
+            changes.append(dict(action="drop", slot=key, model=tasks.pop(key)["model"]))
         return
     choices = retry + [key for key, model in replace]
     if sorted(choices) != sorted(failures):
-        raise ValueError("Choose once for each failed contestant.")
+        raise ValueError("Choose once for each failed participant.")
+    if state["stage"] == "judge" and replace:
+        preflight.distinct_choices(state["roster"] + [model for _, model in replace])
     for key in retry:
-        del entries[key]["error"]
+        del tasks[key]["error"]
         changes.append(dict(action="retry", slot=key))
     for key, model in replace:
-        previous = entries[key]["model"]
+        previous = participants.model_for(tasks[key])
         if model.casefold() == previous.casefold():
             raise ValueError("Choose a different replacement.")
-        changes.append(dict(action="replace", slot=key, before=previous, after=model))
-        entries[key] = dict(model=model)
-        state["stage"] = "generate"
+        change = dict(action="replace", slot=key, before=previous, after=model)
+        if state["stage"] == "judge":
+            change["stage"] = "judge"
+            tasks[key]["judge"] = model
+            del tasks[key]["error"]
+        else:
+            tasks[key] = dict(model=model)
+            state["stage"] = "generate"
+        changes.append(change)
 
 
 def resume(args):
@@ -335,37 +342,35 @@ def resume(args):
                 return status(state)
             if args.preflight:
                 return preflight.inventory(state["brief"])
-            if state["stage"] == "judge" and actions:
-                raise ValueError("Choose recovery options only for failed contestants.")
-            if state["stage"] == "judge":
-                outstanding = [slot["judge"] for slot in state["slots"].values()
-                               if needs_call("judge", slot)]
-                if outstanding:
-                    preflight.authorize(state["brief"], state["roster"], spend, outstanding_judges=outstanding)
-            else:
-                entries = state["entries"]
-                if args.pause or args.cancel:
-                    if args.cancel:
-                        state["stage"] = "cancelled"
-                    else:
-                        state.setdefault("changes", []).append(dict(action="pause", stage=state["stage"]))
-                    save(directory, state)
+            judging = state["stage"] == "judge"
+            if judging and (args.retry or args.drop_failed or args.cancel):
+                raise ValueError("Replace each failed judge or pause.")
+            if args.pause or args.cancel:
+                if args.cancel:
+                    state["stage"] = "cancelled"
+                else:
+                    state.setdefault("changes", []).append(dict(action="pause", stage=state["stage"]))
+                save(directory, state)
+                return status(state)
+            tasks = state.get("slots", state["entries"])
+            failures = [key for key, task in tasks.items() if "error" in task]
+            # Validate interrupted responses under their original stage before replacing anyone.
+            if any("pending" in task for task in tasks.values()):
+                if (not judging and state["brief"]["mode"] == "ui"
+                        and visual.environment(state["brief"]) != state["renderer"]):
+                    raise ValueError("Resume with the original Chromium version and capture settings.")
+                for key, task in tasks.items():
+                    if "pending" in task:
+                        finalize(directory, state, key, task)
+                if any("error" in task and key not in failures for key, task in tasks.items()):
                     return status(state)
-                failures = [key for key, entry in entries.items() if "error" in entry]
-                # Validate interrupted refinements under their original stage before a replacement generates.
-                if any("pending" in entry for entry in entries.values()):
-                    if state["brief"]["mode"] == "ui" and visual.environment(state["brief"]) != state["renderer"]:
-                        raise ValueError("Resume with the original Chromium version and capture settings.")
-                    for key, entry in entries.items():
-                        if "pending" in entry:
-                            finalize(directory, state, key, entry)
-                    if any("error" in entry and key not in failures for key, entry in entries.items()):
-                        return status(state)
-                if failures and not actions:
-                    return status(state)
-                recover_contestants(state, failures, retry=args.retry, replace=args.replace,
-                                    drop_failed=args.drop_failed)
-                report = preflight.authorize(state["brief"], [e["model"] for e in entries.values()], spend)
+            if failures and not actions:
+                return status(state)
+            recover(state, tasks, failures, retry=args.retry, replace=args.replace, drop_failed=args.drop_failed)
+            models = [participants.model_for(task) for task in tasks.values()]
+            outstanding = [s["judge"] for s in tasks.values() if needs_call("judge", s)] if judging else None
+            if not judging or outstanding:
+                report = preflight.authorize(state["brief"], models, spend, outstanding_judges=outstanding)
                 if "renderer" in report and report["renderer"] != state["renderer"]:
                     raise ValueError("Resume with the original Chromium version and capture settings.")
                 state.update(report)

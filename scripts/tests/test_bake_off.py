@@ -414,9 +414,12 @@ class BakeOffTests(unittest.TestCase):
     def test_agy_timeout_discards_a_hung_provider_turn(self):
         self.install("agy")
         self.env["AGY_FAULT"] = "timeout"
-        with patch.dict(os.environ, self.env, clear=True), patch.dict(participants.TIMEOUT, generate=0.5):
-            with self.assertRaisesRegex(ValueError, "Timeout"):
-                participants.call("agy", "third", "generate", {"stage": "generate"}, {})
+        self.assertEqual(participants.TIMEOUT["judge"], 600)
+        prompts = [dict(stage="generate"), dict(stage="judge", brief=self.plan, evidence={"1": "A", "2": "B"})]
+        with patch.dict(os.environ, self.env, clear=True), patch.dict(participants.TIMEOUT, generate=0.5, judge=0.5):
+            for prompt in prompts:
+                with self.subTest(stage=prompt["stage"]), self.assertRaisesRegex(ValueError, "Timeout"):
+                    participants.call("agy", "third", prompt["stage"], prompt, {})
 
     def test_two_generators_then_two_fresh_judges_share_only_approved_inputs_and_blind_evidence(self):
         self.install()
@@ -837,6 +840,99 @@ class BakeOffTests(unittest.TestCase):
         path.symlink_to(self.project, target_is_directory=True)
         self.cli("resume", "--session", result["session"], "--authorize-spend", expected=2)
         self.assertEqual(list(self.project.iterdir()), [])
+
+    def test_judge_failure_retries_only_timeouts_and_transient_errors_once(self):
+        self.install("agy")
+        (self.log / "error-judge-first").write_text("connection timed out")
+        (self.log / "error-judge-second").write_text("temporarily unavailable")
+        (self.log / "error-judge-third").write_text("billing error 429")
+        (self.log / "error-judge-fourth").write_text("rate limited")
+        blocked = self.start(expected=2, models=("codex:first", "claude:second", "agy:third", "codex:fourth"))
+        self.assertEqual(blocked["failures"], {"E1": "Timeout.", "E2": "Transient failure.",
+                                               "E3": "Billing.", "E4": "Rate limit."})
+        self.assertCountEqual(self.stderr.splitlines(), ["judge E3 Billing.", "judge E4 Rate limit."])
+        self.assertCountEqual([c["model"] for c in self.calls("judge")],
+                              ["first", "first", "second", "second", "third", "fourth"])
+        self.assertNotIn("private diagnostic", json.dumps(blocked))
+        self.assertFalse(list(self.root.rglob("results.json")))
+
+    def test_judge_failure_replacement_keeps_the_slot_and_private_votes_across_restart(self):
+        self.install("agy")
+        (self.log / "fault-judge-second").write_text('{"ranking":["2","2"],"reviews":"rejected secret"}')
+        blocked = self.start(expected=2)
+        self.assertEqual(blocked["failed_models"], {"E2": "claude:second"})
+        resume = ["resume", "--session", blocked["session"]]
+        self.brief.unlink()
+        (self.root / "codex").unlink()
+        (self.root / "claude").unlink()
+        done = self.cli(*resume, "--replace", "E2", "agy:third", "--authorize-spend")
+        self.assertEqual(done["authors"], {"E1": "codex:first", "E2": "claude:second"})
+        self.assertEqual(len(self.calls("generate")), 2)
+        judges = self.calls("judge")
+        self.assertCountEqual([c["model"] for c in judges], ["first", "second", "third"])
+        self.assertEqual(len({c["cwd"] for c in judges}), 3)
+        calls = {c["model"]: c for c in judges}
+        self.assertEqual(calls["third"]["prompt"], calls["second"]["prompt"])
+        self.assertEqual(calls["third"]["schema"], calls["second"]["schema"])
+        self.assertNotRegex(json.dumps(calls["third"]["prompt"]),
+                            "private vote|rejected secret|codex|claude|Author:")
+        result = json.loads(Path(done["json"]).read_text())
+        self.assertEqual(result["points"], {"E1": 1, "E2": 1})
+        self.assertEqual([b["judge"] for b in result["ballots"]], ["codex:first", "agy:third"])
+        self.assertIsNone(result["ballots"][1]["self_rank"])
+        self.assertEqual(result["changes"], [{"action": "replace", "stage": "judge", "slot": "E2",
+                                               "before": "claude:second", "after": "agy:third"}])
+        self.assertNotIn("rejected secret", json.dumps(result))
+
+    def test_judge_failure_pauses_until_an_eligible_new_model_and_spend_are_confirmed(self):
+        self.install()
+        (self.log / "error-judge-second").write_text("rate limited")
+        blocked = self.start(expected=2)
+        resume = ["resume", "--session", blocked["session"]]
+        replace = [*resume, "--replace", "E2"]
+        (self.log / "logged-out").touch()
+        self.assertFalse(self.cli(*resume, "--preflight")["providers"]["claude"]["eligible"])
+        self.assertIn("Ineligible", self.cli(*replace, "claude:third", "--authorize-spend", expected=2)["error"])
+        self.assertEqual(self.cli(*resume, "--pause", expected=2)["failures"], {"E2": "Rate limit."})
+        self.assertEqual(self.cli("resume")["sessions"], [blocked])
+        self.assertNotRegex(json.dumps(blocked), "private|labels|winners|SQLite|ballots|points|authors")
+        (self.log / "logged-out").unlink()
+        (self.log / "metered").touch()
+        self.assertEqual(self.cli(*resume, "--authorize-spend", expected=2), blocked)
+        self.assertIn("spend", self.cli(*replace, "claude:third", expected=2)["error"])
+        for option in (["--retry", "E2"], ["--continue"], ["--replace", "E1", "claude:third"],
+                       ["--replace", "E2", "codex:first"], ["--replace", "E2", "codex:SECOND"]):
+            self.assertIn("error", self.cli(*resume, *option, "--authorize-spend", expected=2))
+        self.assertEqual(len(self.calls("judge")), 2)
+        self.assertFalse(list(self.root.rglob("results.json")))
+        done = self.cli(*replace, "claude:third", "--authorize-spend")
+        result = json.loads(Path(done["json"]).read_text())
+        self.assertEqual(result["changes"][0], {"action": "pause", "stage": "judge"})
+        self.assertEqual(result["points"], {"E1": 1, "E2": 1})
+        self.assertCountEqual([c["model"] for c in self.calls("judge")], ["first", "second", "third"])
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright Chromium")
+    def test_judge_failure_requires_image_support_and_reuses_ordered_screenshots(self):
+        self.install("agy")
+        self.hosts()
+        (self.log / "fault-judge-second").write_text("{}")
+        blocked = self.start(expected=2)
+        replace = ["resume", "--session", blocked["session"], "--authorize-spend", "--replace", "E2"]
+        self.assertIn("Ineligible", self.cli(*replace, "agy:third", expected=2)["error"])
+        (self.root / "models_cache.json").write_text(json.dumps(
+            {"models": [{"slug": "third", "visibility": "hide", "input_modalities": ["text"]}]}))
+        self.assertIn("Ineligible", self.cli(*replace, "codex:third", expected=2)["error"])
+        done = self.cli(*replace, "codex:fourth")
+        self.assertEqual(done["stage"], "complete")
+        self.assertEqual(len(self.calls("generate")), 2)
+        self.assertEqual(len(self.calls("refine")), 2)
+        judges = self.calls("judge")
+        self.assertCountEqual([c["model"] for c in judges], ["first", "second", "fourth"])
+        calls = {c["model"]: c for c in judges}
+        self.assertEqual(calls["fourth"]["prompt"], calls["second"]["prompt"])
+        self.assertEqual(calls["fourth"]["hashes"], calls["second"]["hashes"])
+        self.assertEqual(len(set(calls["fourth"]["hashes"])), 2)
+        self.assertNotRegex(json.dumps(calls["fourth"]), "private source|<html>|private vote")
 
     def test_incomplete_ballot_withholds_all_results(self):
         self.install()
