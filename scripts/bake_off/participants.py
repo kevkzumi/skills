@@ -33,17 +33,30 @@ def known_identity(identity):
 def proposal_lines(lines):
     """Distinguish proposal prose from fenced and indented examples."""
     fence = None
+    can_start_code = True
+    in_list = False
     for line in lines:
         if fence:
             yield line, True
             if fence.fullmatch(line):
                 fence = None
+                can_start_code = True
             continue
         marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if marker:
             token = marker[1]
             fence = re.compile(r" {0,3}" + token + token[0] + r"*[ \t]*")
-        yield line, bool(marker or line.startswith(("    ", "\t")))
+        # Indented code cannot interrupt a paragraph or a list continuation.
+        if can_start_code and line.startswith(("    ", "\t")):
+            yield line, True
+            continue
+        if line.strip():
+            list_item = re.match(r"^\s*(?:[-+*]|\d+[.)])[ \t]+", line)
+            in_list = bool(list_item) or (in_list and line[0].isspace())
+            can_start_code = bool(re.match(r"^ {0,3}#{1,6}[ \t]+", line))
+        else:
+            can_start_code = not in_list
+        yield line, bool(marker)
 
 
 def parse_proposal(text, sections):

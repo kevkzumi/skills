@@ -144,8 +144,9 @@ def capture(source, brief, identity):
                     for key, item in value.items():
                         if key.lower() in ("provider", "model", "author") and isinstance(item, str) and item.strip():
                             yield f"{key}: {item.strip()}"
-                        if re.fullmatch(participants.BYLINE, key, re.I) and isinstance(item, str) and item.strip():
-                            yield f"{key} {item.strip()}"
+                        label = re.sub(r"[_-]+|(?<=[a-z])(?=[A-Z])", " ", key)
+                        if re.fullmatch(participants.BYLINE, label, re.I) and isinstance(item, str) and item.strip():
+                            yield f"{label} {item.strip()}"
                         yield from approved_fields(item)
                 elif isinstance(value, list):
                     for item in value:
