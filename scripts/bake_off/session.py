@@ -192,7 +192,7 @@ def start(package):
     directory.mkdir(parents=True)
     entries = {f"E{i}": dict(model=model) for i, model in enumerate(package["roster"], 1)}
     state = dict(package, entries=entries, session=directory.name, stage="generate", attempts=[],
-                 project=str(Path.cwd().resolve()), scratch=uuid.uuid4().hex)
+                 scratch=uuid.uuid4().hex)
     with locked(directory):
         save(directory, state)
         return advance(directory, state)
@@ -210,8 +210,7 @@ def advance(directory, state):
     authors = {key: task["model"] for key, task in entries.items()}
     try:
         while True:
-            failures = phase(directory, state, state.get("slots", entries), scratch)
-            if failures:
+            if phase(directory, state, state.get("slots", entries), scratch):
                 return status(state)
             if state["stage"] == "judge":
                 break
