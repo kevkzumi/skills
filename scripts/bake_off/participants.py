@@ -1,8 +1,8 @@
 """Fresh structured calls using only approved prompts and anonymous evidence."""
-import base64
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 import provider_cli
@@ -10,6 +10,17 @@ import provider_cli
 
 TIMEOUT = dict(generate=900, judge=600)
 TEXT_SCHEMA = {"type": "string"}
+CLAUDE_ALIASES = ("opus", "sonnet", "haiku", "fable")
+AUTHOR = r"(?:author[*_ \t]*:|(?:written|submitted|authored|prepared) by\b)"
+GENERATED = r"(?:generated|designed|created|made) by\b"
+BYLINE = rf"(?:{AUTHOR}|{GENERATED})"
+SIGNATURE = rf"(?:{BYLINE}|(?:model|provider)[*_ \t]*:|by\b)"
+
+
+def known_identity(identity):
+    names = ("OpenAI", "Anthropic", "Claude", "Codex", "GPT", "Google", "Gemini", "Antigravity", "agy",
+             *CLAUDE_ALIASES, identity["requested_model"], *identity["resolved_models"])
+    return r"[*_: \t`]*(?:" + "|".join(map(re.escape, names)) + r")\b"
 
 
 def object_schema(properties):
@@ -77,25 +88,16 @@ def call(tool, name, stage, prompt, schema, screenshots=()):
                 path.write_bytes(screenshot.read_bytes())
                 path.chmod(0o400)
                 options.extend(["--image", str(path)])
-        elif screenshots and tool == "claude":
-            content = [dict(type="text", text=payload)]
-            for screenshot in screenshots:
-                data = base64.b64encode(screenshot.read_bytes()).decode()
-                content.append(dict(type="image", source=dict(type="base64", media_type="image/png", data=data)))
-            payload = json.dumps(dict(type="user", message=dict(role="user", content=content))) + "\n"
-            options.extend(["--input-format", "stream-json", "--verbose"])
-        elif screenshots:
+        elif screenshots and tool != "claude":
             raise ValueError("Unsupported image input.")
-        command = provider_cli.command(tool, options, directory, schema, "response", name)
-        status, out, err = provider_cli.run(command, directory, payload, TIMEOUT[stage], env=env)
+        images = screenshots if tool == "claude" else ()
+        command = provider_cli.command(tool, options, directory, schema, "response", name, stream=bool(images))
+        status, out, err = provider_cli.run(command, directory, payload, TIMEOUT[stage], env=env, images=images)
         if status is None:
             raise provider_cli.ProviderError("Timeout.")
         if status != 0 and tool != "agy":
             raise ValueError("Provider failure.")
-        if tool == "claude" and screenshots:
-            # The last stream event carries the same result envelope as JSON output.
-            out = out.strip().rpartition("\n")[2]
-        answer, metadata = provider_cli.parse(tool, out, directory, "response", name,
+        answer, metadata = provider_cli.parse(tool, out, directory, "response", name, stream=bool(images),
                                              object_pairs_hook=unique_fields if stage == "judge" else None)
         # Headless Antigravity may soft-deny an action and still exit successfully.
         if tool == "agy" and (metadata.get("tool_attempted") or "denied" in err.lower()):

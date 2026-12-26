@@ -119,10 +119,12 @@ elif prompt.get("brief", {}).get("mode") == "ui":
     size = {"first": 18, "second": 24, "third": 30}[model]
     icon = prompt["brief"]["context"].split()[-1]
     answer = dict(submission=f"""<!doctype html><html><!-- private source {model} -->
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
         <style>body {{ display:none }}
         @media (prefers-color-scheme:dark) and (prefers-reduced-motion:reduce) {{
           body {{display:block;background:#222;color:white;font-size:{size}px}}
-        }}</style><body><h1>Hosts</h1><img src="{icon}">Oak 2 sessions<br>Pine 0</body></html>""")
+        }}</style><body><a href="/settings" style="background:url(&quot;{icon}&quot;)">Settings</a>
+        <h1>Hosts</h1><img src="{icon}">Oak 2 sessions<br>Pine 0</body></html>""")
 else:
     idea = {"first": "SQLite", "third": "Log"}.get(model, "Files")
     answer = dict(submission=f"Author: {model}\n## Approach\nUse {idea}.\n## Conflict resolution\nMerge.\n"

@@ -1,4 +1,5 @@
 """Transport for one fresh structured CLI turn. Callers supply policy and judge the answer."""
+import base64
 import json
 import os
 import signal
@@ -12,7 +13,7 @@ OUTPUT_FLAGS = {
 }
 
 
-def command(tool, flags, directory, schema, name, model):
+def command(tool, flags, directory, schema, name, model, *, stream=False):
     if tool == "codex":
         path = directory / (name + "-schema.json")
         path.write_text(json.dumps(schema))
@@ -29,16 +30,24 @@ def command(tool, flags, directory, schema, name, model):
     if tool != "claude":
         raise ValueError("Unsupported provider.")
     format_flag, schema_flag = OUTPUT_FLAGS[tool]
-    output = "stream-json" if "--input-format" in flags else "json"
+    if stream:
+        flags = [*flags, "--input-format", "stream-json", "--verbose"]
+    output = "stream-json" if stream else "json"
     command = [tool, *flags, format_flag, output, schema_flag, json.dumps(schema)]
     if model is not None:
         command.extend(["--model", model])
     return command
 
 
-def run(command, directory, payload, timeout, *, env=None):
+def run(command, directory, payload, timeout, *, env=None, images=()):
     if command[0] == "agy" and OUTPUT_FLAGS["agy"][0] in command:
         payload = json.dumps(dict(event="user", message=dict(content=payload))) + "\n"
+    elif command[0] == "claude" and images:
+        content = [dict(type="text", text=payload)]
+        for image in images:
+            data = base64.b64encode(image.read_bytes()).decode()
+            content.append(dict(type="image", source=dict(type="base64", media_type="image/png", data=data)))
+        payload = json.dumps(dict(type="user", message=dict(role="user", content=content))) + "\n"
     process = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
@@ -83,7 +92,7 @@ def parse_antigravity_events(events, model):
     return result.get("structured_output"), metadata
 
 
-def parse(tool, stdout, directory, name, model, *, object_pairs_hook=None):
+def parse(tool, stdout, directory, name, model, *, stream=False, object_pairs_hook=None):
     if tool in ("codex", "agy"):
         events = [json.loads(line, object_pairs_hook=object_pairs_hook) for line in stdout.splitlines() if line.strip()]
         if not events or not all(isinstance(event, dict) for event in events):
@@ -99,6 +108,9 @@ def parse(tool, stdout, directory, name, model, *, object_pairs_hook=None):
         return answer, dict(identity(tool, model), usage=turns[-1].get("usage"))
     if tool != "claude":
         raise ValueError("Unsupported provider.")
+    if stream:
+        # The final stream event carries the same result envelope as JSON output.
+        stdout = stdout.strip().rpartition("\n")[2]
     envelope = json.loads(stdout, object_pairs_hook=object_pairs_hook)
     if (not isinstance(envelope, dict) or envelope.get("type") != "result"
             or envelope.get("subtype") != "success" or envelope.get("is_error") is not False):

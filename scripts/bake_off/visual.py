@@ -3,19 +3,33 @@ import base64
 from html.parser import HTMLParser
 import re
 
+from . import participants
+
 
 class Inspector(HTMLParser):
     def __init__(self):
         super().__init__()
         self.errors = set()
+        self.in_style = False
         self.documents = 0
         self.inside = False
 
+    def check_css(self, css):
+        # Consume a whole quoted URL so fragments inside SVG data are not scanned as CSS.
+        for match in re.finditer(r"""@import\b|url\((\s*"[^"]*"\s*|\s*'[^']*'\s*|[^)]*)\)""", css, re.I):
+            url = match[1]
+            if url is None or not url.strip().strip("'\"").lower().startswith(("data:", "#")):
+                self.errors.add("Remove external or missing CSS assets.")
+
     def handle_data(self, data):
+        if self.in_style:
+            self.check_css(data)
         if not self.inside and data.strip():
             self.errors.add("Remove commentary outside the HTML document.")
 
     def handle_endtag(self, tag):
+        if tag == "style":
+            self.in_style = False
         if tag == "html":
             self.inside = False
 
@@ -26,12 +40,20 @@ class Inspector(HTMLParser):
         if not self.inside:
             self.errors.add("Expected one HTML document.")
         attrs = {key: (value or "").strip().lower() for key, value in attrs}
+        if tag == "style":
+            self.in_style = True
+        if "style" in attrs:
+            self.check_css(attrs["style"])
         if (tag in ("script", "iframe", "embed", "object", "base", "frame")
-                or any(key.startswith("on") for key in attrs) or "http-equiv" in attrs):
+                or any(key.startswith("on") for key in attrs) or attrs.get("http-equiv") == "refresh"):
             self.errors.add("Scripts or active content are prohibited.")
         if tag == "meta" and attrs.get("name") in ("author", "generator", "creator", "provider", "model"):
             self.errors.add("Remove identifying metadata.")
         for key in ("src", "href", "xlink:href", "poster", "background", "srcset", "ping"):
+            if tag == "a" and key in ("href", "xlink:href"):
+                if re.sub(r"\s+", "", attrs.get(key, "")).startswith("javascript:"):
+                    self.errors.add("Scripts or active content are prohibited.")
+                continue
             if key in attrs and not attrs[key].startswith(("#", "data:image/")):
                 self.errors.add("Remove external or missing assets.")
 
@@ -42,8 +64,6 @@ def check(source):
     parser.close()
     if parser.documents != 1 or parser.inside:
         parser.errors.add("Expected one complete HTML document.")
-    if re.search(r"@import|url\(\s*['\"]?(?!data:|#)[^'\")\s]", source, re.I):
-        parser.errors.add("Remove external or missing CSS assets.")
     return dict(errors=sorted(parser.errors), warnings=[])
 
 
@@ -66,7 +86,7 @@ def environment(brief):
         raise ValueError("UI runs require Python Playwright and a launchable Chromium.") from None
 
 
-def capture(source, brief):
+def capture(source, brief, identity):
     try:
         feedback = check(source)
     except (AssertionError, ValueError):
@@ -103,7 +123,8 @@ def capture(source, brief):
             if page.evaluate("() => [...document.images].some(i => !i.naturalWidth)"):
                 feedback["errors"].append("Missing image asset.")
             text = page.evaluate("() => document.body?.innerText || ''")
-            if re.search(r"^\s*(?:author\s*:|(?:generated|designed|created|submitted) by\b)", text, re.I | re.M):
+            known = participants.known_identity(identity)
+            if re.search(rf"^\s*{participants.BYLINE}|\b{participants.SIGNATURE}{known}", text, re.I | re.M):
                 feedback["errors"].append("Remove visible author attribution.")
             png = page.screenshot(animations="disabled", caret="hide")
             # A nonempty DOM can still be invisible or entirely outside the viewport.

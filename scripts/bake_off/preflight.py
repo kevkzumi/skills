@@ -69,7 +69,6 @@ def prepare(path, approval):
     return dict(package, digest=digest, approved=approval is not None)
 
 
-CLAUDE_ALIASES = ("opus", "sonnet", "haiku", "fable")
 CREDENTIALS = {
     "agy": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
     "codex": ("OPENAI_API_KEY", "CODEX_API_KEY"),
@@ -182,7 +181,7 @@ def inspect(tool, mode, choices):
             if result["models"]:
                 result["availability"] = "verified"
     else:
-        result["models"] = re.findall("'(" + "|".join(CLAUDE_ALIASES) + ")'", help_text)
+        result["models"] = re.findall("'(" + "|".join(participants.CLAUDE_ALIASES) + ")'", help_text)
         try:
             code, auth = probe(tool, "auth", "status", "--json")
             status = json.loads(auth)
@@ -221,7 +220,7 @@ def authorize(brief, models, spend):
         choices[name.casefold()] = tool
     if len(choices) < 2 or len(choices) != len(models):
         raise ValueError("Choose at least two distinct models without duplicates.")
-    for alias in CLAUDE_ALIASES:
+    for alias in participants.CLAUDE_ALIASES:
         if choices.get(alias) == "claude" and any(
                 alias in re.split(r"[-./_]", name) for name in choices if name != alias):
             raise ValueError("Choose exact model names to confirm distinct models in the same family.")
