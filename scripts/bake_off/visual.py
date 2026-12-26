@@ -87,12 +87,12 @@ def environment(brief):
 
 
 def capture(source, brief, identity):
+    if not source.strip():
+        return dict(errors=["Missing or empty submission."], warnings=[]), None
     try:
         feedback = check(source)
     except (AssertionError, ValueError):
         return dict(errors=["Invalid HTML document."], warnings=[]), None
-    if not source.strip():
-        return feedback, None
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as engine:
@@ -122,6 +122,8 @@ def capture(source, brief, identity):
                 feedback["errors"].append("Blocked external request.")
             if page.evaluate("() => [...document.images].some(i => !i.naturalWidth)"):
                 feedback["errors"].append("Missing image asset.")
+            if page.evaluate("() => document.documentElement.scrollWidth > innerWidth"):
+                feedback["warnings"].append("Possible horizontal overflow.")
             text = page.evaluate("() => document.body?.innerText || ''")
 
             # Exclude complete approved fields so a shared brand name cannot hide another credit.

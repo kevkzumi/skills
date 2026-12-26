@@ -128,7 +128,7 @@ class BakeOffTests(unittest.TestCase):
         self.assertEqual(report["calls_per_model"], {"generate": 1, "refine": 0, "judge": 1})
         self.assertEqual(report["optional_synthesis_calls"], 1)
         self.hosts()
-        self.assertEqual(self.inventory()["calls_per_model"], {"generate": 1, "refine": 0, "judge": 1})
+        self.assertEqual(self.inventory()["calls_per_model"], {"generate": 1, "refine": 1, "judge": 1})
 
     def install(self, *extra):
         self.log = self.root / "log"
@@ -307,6 +307,7 @@ class BakeOffTests(unittest.TestCase):
     def test_hosts_shares_only_the_approved_brief_and_balanced_frozen_pngs_with_judges(self):
         self.install()
         self.hosts()
+        self.env["EXPECT_CONCURRENT"] = "3"
         models = ["claude:second", "codex:first", "codex:third"]
         preview = self.preview()
         done = self.start(models=models)
@@ -327,12 +328,21 @@ class BakeOffTests(unittest.TestCase):
                 self.assertNotIn(metadata, png)
             hashes[key] = hashlib.sha256(png).hexdigest()
         self.assertEqual(len(set(hashes.values())), 3)
-        generators, judges = self.calls("generate"), self.calls("judge")
-        for group in (generators, judges):
+        generators, refiners, judges = self.calls("generate"), self.calls("refine"), self.calls("judge")
+        self.assertEqual(len(result["attempts"]), 9)
+        self.assertEqual(len({call["cwd"] for call in generators + refiners + judges}), 9)
+        for group in (generators, refiners, judges):
             self.assertCountEqual([call["model"] for call in group], ["first", "second", "third"])
         for call in generators:
             self.assertEqual(call["prompt"], dict(stage="generate", brief=self.plan,
                                                   instructions=preview["instructions"]))
+        for call in refiners:
+            self.assertEqual(call["screens"], [[1280, 800]])
+            self.assertNotIn(call["hashes"][0], hashes.values())
+            original = f"<html><body>Initial {call['model']}</body></html>"
+            self.assertEqual(call["prompt"], dict(stage="refine", brief=self.plan, original=original,
+                                                  instructions=preview["refine_instructions"],
+                                                  feedback={"errors": [], "warnings": []}))
         for call in judges:
             self.assertEqual(call["screens"], [[1280, 800]] * 3)
             self.assertEqual(call["prompt"], dict(stage="judge", brief=self.plan, evidence=["1", "2", "3"],
@@ -604,7 +614,8 @@ class BakeOffTests(unittest.TestCase):
         for model, footer in [("first", "Made by first"), ("second", "Hosts · Model: resolved-second"),
                               ("third", "Hosts · Designed by Claude")]:
             source = f"<html>Hosts<footer>{footer}</footer></html>"
-            (self.log / ("fault-generate-" + model)).write_text(json.dumps(dict(submission=source)))
+            for stage in ("generate", "refine"):
+                (self.log / f"fault-{stage}-{model}").write_text(json.dumps(dict(submission=source)))
         stopped = self.start(expected=2, models=("codex:first", "claude:second", "codex:third"))
         self.assertEqual(stopped["failures"], dict.fromkeys(("E1", "E2", "E3"), "Remove visible author attribution."))
         self.assertFalse(self.calls("judge"))
@@ -618,10 +629,60 @@ class BakeOffTests(unittest.TestCase):
             ("second", '<html><img src="data:image/png;base64,broken"></html>'),
             ("third", 'Here is the design'),
         ]:
-            (self.log / ("fault-generate-" + name)).write_text(json.dumps(dict(submission=source)))
+            for stage in ("generate", "refine"):
+                (self.log / f"fault-{stage}-{name}").write_text(json.dumps(dict(submission=source)))
         stopped = self.start(expected=2, models=("codex:first", "claude:second", "codex:third"))
+        self.assertEqual(stopped["stage"], "refine")
+        self.assertEqual(len(self.calls("refine")), 3)
         self.assertCountEqual(stopped["failures"], ["E1", "E2", "E3"])
         self.assertIn("Empty", stopped["failures"]["E1"])
         self.assertIn("Missing", stopped["failures"]["E2"])
         self.assertIn("HTML", stopped["failures"]["E3"])
         self.assertFalse(self.calls("judge"))
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright Chromium")
+    def test_ui_refinement_can_fix_missing_empty_and_renderable_defective_drafts(self):
+        self.install()
+        self.hosts()
+        broken = ('<html><meta name="author" content="first"><body>Oak<script></script>'
+                  '<img src="https://example.invalid/icon.png"></body></html>')
+        (self.log / "fault-generate-first").write_text(json.dumps(dict(submission=broken)))
+        (self.log / "fault-generate-second").write_text("{}")
+        (self.log / "fault-generate-third").write_text(json.dumps(dict(submission=" ")))
+        done = self.start(models=("codex:first", "claude:second", "codex:third"))
+        self.assertEqual(done["stage"], "complete")
+        calls = {call["model"]: call for call in self.calls("refine")}
+        first = calls["first"]
+        self.assertEqual(first["screens"], [[1280, 800]])
+        self.assertEqual(first["prompt"]["original"], broken)
+        errors = " ".join(first["prompt"]["feedback"]["errors"]).lower()
+        for expected in ("script", "external", "missing", "metadata"):
+            self.assertIn(expected, errors)
+        for model in ("second", "third"):
+            self.assertEqual(calls[model]["screens"], [])
+            self.assertFalse(calls[model]["prompt"]["original"].strip())
+            self.assertIn("submission", " ".join(calls[model]["prompt"]["feedback"]["errors"]).lower())
+        result = json.loads(Path(done["json"]).read_text())
+        for entry in result["entries"].values():
+            self.assertEqual(entry["feedback"]["errors"], [])
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright Chromium")
+    def test_possible_horizontal_overflow_warns_without_blocking_judgment(self):
+        self.install()
+        self.hosts()
+        wide = '<html><body style="width:1400px">Oak</body></html>'
+        for stage in ("generate", "refine"):
+            (self.log / f"fault-{stage}-first").write_text(json.dumps(dict(submission=wide)))
+        done = self.start()
+        self.assertEqual(done["stage"], "complete")
+        warning = {"errors": [], "warnings": ["Possible horizontal overflow."]}
+        first = next(call for call in self.calls("refine") if call["model"] == "first")
+        self.assertEqual(first["prompt"]["feedback"], warning)
+        path = Path(done["json"])
+        result = json.loads(path.read_text())
+        entry = result["entries"]["E1"]
+        self.assertEqual(entry["feedback"], warning)
+        # An unchanged draft should render identically in both phases for this contestant.
+        final = (path.parent / entry["screenshot"]).read_bytes()
+        self.assertEqual(first["hashes"], [hashlib.sha256(final).hexdigest()])
+        self.assertEqual(len(result["ballots"]), 2)

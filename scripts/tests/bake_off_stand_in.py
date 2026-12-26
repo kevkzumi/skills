@@ -115,6 +115,8 @@ if stage == "judge":
                                    borrow="Use transactions." if k == sqlite else "None") for k in labels},
                   nominations={c: dict(choice=sqlite if c == "Resilience" else labels[0],
                                        reason="Supports offline edits.") for c in criteria})
+elif prompt.get("brief", {}).get("mode") == "ui" and stage == "generate":
+    answer = dict(submission=f"<html><body>Initial {model}</body></html>")
 elif prompt.get("brief", {}).get("mode") == "ui":
     size = {"first": 18, "second": 24, "third": 30}[model]
     icon = prompt["brief"]["context"].split()[-1]

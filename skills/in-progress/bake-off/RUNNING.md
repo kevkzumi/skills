@@ -39,7 +39,7 @@ Both commands print JSON. Exit 2 requires a correction or renewed approval. A di
 
 ## Provider checks and roster
 
-Only an approved preflight runs CLI help, login, model and quota checks in temporary directories. It sends no model prompts. Review `providers` and multiply `calls_per_model` by the proposed roster size. Two participants need two generations and two judgments. Optional synthesis costs one separate call. A transient retry can add one more call per affected operation.
+Only an approved preflight runs CLI help, login, model and quota checks in temporary directories. It sends no model prompts. Review `providers` and multiply `calls_per_model` by the proposed roster size. Two participants need two generations and two judgments. UI runs add two private refinements. Optional synthesis costs one separate call. A transient retry can add one more call per affected operation.
 
 - Codex reads suggestions from the local model cache. Claude Code suggestions come from CLI help. Account availability remains unknown. Use exact names where possible and explain any aliases. Check the model's capabilities independently before relying on an advertised attachment route. A text-only model can still enter a written competition.
 - Google Antigravity (`agy`) requires a successful `agy usage --json` and an exact ID from `agy models`. Explain that account quota can change and is separate from token usage reported per turn. The inventory checks for key and cloud billing exposure and reads `useG1Credits` from [CLI settings](https://antigravity.google/docs/cli/reference/). When enabled, requests can use AI credits after quota runs out. Missing or unreadable values stay unknown. Do not change account settings.
@@ -57,11 +57,13 @@ The command rechecks the approved package and eligibility. On exit 2, resolve th
 
 ## Running and comparing entries
 
-`start` launches one generation per model in parallel (15 minutes each). A written entry must fill each approved Markdown heading in order. After all entries freeze, one fresh judge per model votes in parallel (10 minutes each). Three models use six calls.
+`start` launches one generation per model in parallel (15 minutes each). A written entry must fill each approved Markdown heading in order. After all entries freeze, one fresh judge per model votes in parallel (10 minutes each). Three models use six calls for written work or nine for UI.
 
 For UI, use a Python environment with Playwright and its Chromium installed. In that environment the setup commands are `python3 -m pip install playwright` and `python3 -m playwright install chromium`. The launcher checks that Chromium starts before dispatch. A UI entry is one complete HTML document with inline CSS and embedded assets. Web screens and native app representations use the same renderer.
 
-Chromium captures the agreed viewport at 1x with the chosen appearance, the same local fonts, reduced motion, US English and UTC. JavaScript and service workers are off. The renderer serves the HTML from memory, blocks external loads, waits for fonts and captures a PNG with animations disabled. A blank viewport, a failed render or a static contract violation blocks judging.
+Chromium captures the agreed viewport at 1x with the chosen appearance, the same local fonts, reduced motion, US English and UTC. JavaScript and service workers are off. The renderer serves the HTML from memory, blocks external loads, waits for fonts and captures a PNG with animations disabled. The launcher checks for missing or blank submissions, render failures, scripts, external requests, missing assets and identity clues. Possible horizontal overflow is a warning.
+
+Every UI contestant gets one fresh private refinement call, even for a valid draft. Calls run in parallel with ten minutes per participant. Each receives the approved brief, its own initial HTML and validation feedback, plus its screenshot when renderable. A missing draft gets feedback without an image. The launcher renders and checks the revised submissions under the same conditions. Only valid final screenshots freeze for judging. Any remaining blocking error stops the competition at `refine` as a contestant failure. A warning alone allows judging and stays in the entry’s `feedback`.
 
 The launcher shuffles the entries once and rotates them so each appears once in every position. Each judge receives an anonymous copy of every proposal in the prompt or every screenshot as a numbered attachment. Codex receives read-only PNG copies. Claude Code receives inline PNG blocks through streaming JSON. Judges get no HTML, author mapping or other ballots. Labels are local to that judge. The launcher saves the private order and mappings before dispatch. Keep the original files and private mappings out of any follow-up prompts.
 

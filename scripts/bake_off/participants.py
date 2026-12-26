@@ -8,7 +8,7 @@ import tempfile
 import provider_cli
 
 
-TIMEOUT = dict(generate=900, judge=600)
+TIMEOUT = dict(generate=900, refine=600, judge=600)
 TEXT_SCHEMA = {"type": "string"}
 CLAUDE_ALIASES = ("opus", "sonnet", "haiku", "fable")
 AUTHOR = r"(?:author[*_ \t]*:|(?:written|submitted|authored|prepared) by\b)"
@@ -44,7 +44,11 @@ def request(state, stage, task):
         return prompt, object_schema(dict(ranking=dict(type="array", items=choice),
                                           reviews=object_schema(dict.fromkeys(labels, review)),
                                           nominations=object_schema(dict.fromkeys(criteria, nomination))))
-    prompt["instructions"] = state["instructions"]
+    if stage == "refine":
+        prompt.update(original=task["original"], feedback=task["feedback"],
+                      instructions=state["refine_instructions"])
+    else:
+        prompt["instructions"] = state["instructions"]
     return prompt, object_schema(dict(submission=TEXT_SCHEMA))
 
 
