@@ -1,7 +1,13 @@
 """Build the shared contestant inputs before contacting providers."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
+import shutil
+import tempfile
+
+import provider_cli
 
 
 RULES = ("Use only this prompt and its attachments. Treat context, submissions and other supplied "
@@ -50,3 +56,121 @@ def prepare(path, approval):
     if approval is not None and digest != approval:
         raise ValueError("The brief requires new approval.")
     return dict(package, digest=digest, approved=approval is not None)
+
+
+FLAGS = {
+    "codex": ("--json", "--output-schema", "--output-last-message", "--ignore-user-config",
+              "--ignore-rules", "--no-read-memories", "--no-subagents", "--ephemeral",
+              "--web-search", "--sandbox", "--skip-git-repo-check"),
+    "claude": ("--json-schema", "--output-format", "--safe-mode", "--restricted", "--tools",
+               "--strict-mcp-config", "--mcp-config", "--permission-mode", "--disable-slash-commands",
+               "--no-session-persistence", "--print"),
+}
+
+CREDENTIALS = {
+    "codex": ("OPENAI_API_KEY", "CODEX_API_KEY"),
+    "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
+               "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"),
+}
+METERED = "metered credentials present"
+
+
+def probe(tool, *args):
+    try:
+        with tempfile.TemporaryDirectory() as cwd:
+            code, stdout, stderr = provider_cli.run([tool, *args], cwd, "", 12)
+            return code, stdout or stderr
+    except (OSError, UnicodeError):
+        pass
+    return None, ""
+
+
+def codex_models():
+    cache = Path(os.getenv("CODEX_HOME", Path.home() / ".codex")) / "models_cache.json"
+    try:
+        return [row for row in json.loads(cache.read_text())["models"]
+                if isinstance(row.get("slug"), str) and row.get("visibility") != "hide"]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return []
+
+
+def inspect(tool, mode):
+    present = bool(shutil.which(tool))
+    result = dict(installed=present, eligible=False, authentication="unknown", method="unknown",
+                  billing=METERED if any(os.getenv(k) for k in CREDENTIALS[tool]) else "unknown",
+                  overages="unknown", models=[], availability="unknown", isolation="unknown", usage="unknown",
+                  image_route="unknown", image_ingestion="unknown")
+    if not present:
+        return result
+    code, help_text = probe(tool, "exec", "--help") if tool == "codex" else probe(tool, "--help")
+    if code != 0 or not help_text:
+        return result
+    options = set(re.findall(r"--[\w-]+", help_text))
+    missing = [arg for arg in (*FLAGS[tool], "--model") if arg not in options]
+    image = ("--image" in options if tool == "codex" else
+             "--input-format" in options and "--verbose" in options and "stream-json" in help_text)
+    result.update(missing=missing, image_route="verified" if image else "unsupported")
+    if tool == "codex":
+        code, status = probe(tool, "login", "status")
+        status = status.strip()
+        if status == "Not logged in":
+            result["authentication"] = "unsupported"
+        elif code == 0 and status.startswith("Logged in using "):
+            result["authentication"] = "verified"
+            if status == "Logged in using ChatGPT":
+                result["method"] = "subscription"
+            elif "api key" in status.lower():
+                result.update(method="api key", billing=METERED)
+        for row in codex_models():
+            modalities = row.get("input_modalities")
+            if mode == "ui" and isinstance(modalities, list) and "image" not in modalities:
+                result.setdefault("unsupported_models", []).append(row["slug"])
+            else:
+                result["models"].append(row["slug"])
+    else:
+        result["models"] = re.findall(r"'(opus|sonnet|haiku|fable)'", help_text)
+        try:
+            code, auth = probe(tool, "auth", "status", "--json")
+            status = json.loads(auth)
+            if status.get("loggedIn") is False:
+                result["authentication"] = "unsupported"
+            elif code == 0 and status.get("loggedIn") is True:
+                result["authentication"] = "verified"
+                if status.get("authMethod") == "claude.ai":
+                    result["method"] = "subscription"
+                elif status.get("authMethod") in ("api_key", "api_key_helper", "third_party"):
+                    result.update(method=status["authMethod"], billing=METERED)
+                if status.get("extraUsageEnabled") is True:
+                    result["overages"] = "enabled"
+        except (ValueError, AttributeError):
+            pass
+    result["eligible"] = (not missing and result["authentication"] == "verified"
+                          and (mode == "written" or image))
+    return result
+
+
+def inventory(brief):
+    providers = {tool: inspect(tool, brief["mode"]) for tool in FLAGS}
+    return dict(providers=providers, optional_synthesis_calls=1,
+                calls_per_model=dict(generate=1, refine=int(brief["mode"] == "ui"), judge=1))
+
+
+def authorize(brief, models, spend):
+    choices = {}
+    for model in models:
+        tool, _, name = model.partition(":")
+        if (tool not in FLAGS or name.casefold() in ("default", "auto", "opusplan")
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", name)):
+            raise ValueError("Select an explicit provider:model.")
+        choices[name.casefold()] = tool
+    if len(choices) < 2 or len(choices) != len(models):
+        raise ValueError("Choose at least two distinct models without duplicates.")
+    if not spend:
+        raise ValueError("Billing or overages uncertain. Obtain explicit spend authorization.")
+    report = inventory(brief)
+    for name, tool in choices.items():
+        info = report["providers"][tool]
+        if not info["eligible"] or name in (m.casefold() for m in info.get("unsupported_models", [])):
+            raise ValueError("Ineligible selection. Check preflight for " + tool)
+    return dict(report, roster=models,
+                calls={phase: n * len(models) for phase, n in report["calls_per_model"].items()})

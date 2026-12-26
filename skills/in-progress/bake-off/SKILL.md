@@ -19,3 +19,10 @@ Use the [local launcher](RUNNING.md) from the target project root in any compati
    - For written work, adapt the default Markdown headings to the question.
 4. Curate the smallest useful context. Include only shareable excerpts, data, references and assets inline. Remove secrets, private paths and conversation history. Run `preflight` locally. Show the user the **complete returned brief and instructions**, including every excerpt, example, output requirement and criterion. Show inline assets for inspection. Explain exactly what external contestants and judges would receive.
 5. Ask for explicit approval to share these inputs. Stop on refusal or missing information. After any change, repeat the preview and ask again. Only after approval pass that preview's digest to `preflight --approve`. Confirm that the result says `approved: true`. This step ends with the approved brief and makes no model calls.
+
+## Choose participants
+
+1. Show the approved preflight inventory for Codex and Claude Code. Explain which choices are eligible, which checks failed, and which capabilities remain unknown. Prefer subscription login. For UI, require a route for both a refinement screenshot and multiple judging screenshots. Confirm that the selected models support those inputs. If unsure, stop before dispatch.
+2. Show the expected calls per phase for two models and any other proposed roster sizes. Count optional synthesis separately. Explain possible retries, missing usage figures, isolation limits, metered credentials and automatic overages.
+3. Ask the user to choose each provider and model explicitly for this run, even if they named preferences in the prompt. Require at least two distinct models. Prefer three different providers when eligible. Never substitute a choice or fall back to paid access.
+4. Read back the exact choices and call counts. Obtain explicit authorization for uncertain billing and any possible additional spending, including retries. If either the selection or consent is missing, stop. Only then use `start` with the approved digest and those selections. This beta currently returns the checked roster without launching participants.
