@@ -183,12 +183,12 @@ def phase(directory, state, tasks, scratch):
             except provider_cli.ProviderError as error:
                 attempt.update(error.metadata)
                 attempt["error"] = str(error)
-                if stage != "judge" and not retried and str(error) in ("Timeout.", "Transient failure."):
+                if stage != "judge" and not retried and attempt["error"] in participants.RETRYABLE:
                     task["retrying"] = True
                 else:
-                    task["error"] = str(error)
-                    if str(error) in ("Billing.", "Rate limit."):
-                        print(stage, key, str(error), file=sys.stderr, flush=True)
+                    task["error"] = attempt["error"]
+                    if attempt["error"] in participants.NEEDS_DECISION:
+                        print(stage, key, attempt["error"], file=sys.stderr, flush=True)
             except (ValueError, OSError):
                 task["error"] = attempt["error"] = "Provider failure."
             else:
@@ -293,11 +293,36 @@ def status(state):
                 failed_models={key: entries[key]["model"] for key in failures} if not slots else {})
 
 
+def recover_contestants(state, failures, *, retry, replace, drop_failed):
+    entries = state["entries"]
+    changes = state.setdefault("changes", [])
+    if drop_failed:
+        if not failures:
+            raise ValueError("No failed contestants to drop. Resume without --continue.")
+        if sum(is_complete(state["stage"], e) for e in entries.values()) < 2:
+            raise ValueError("At least two successful contestants required.")
+        for key in failures:
+            changes.append(dict(action="drop", slot=key, model=entries.pop(key)["model"]))
+        return
+    choices = retry + [key for key, model in replace]
+    if sorted(choices) != sorted(failures):
+        raise ValueError("Choose once for each failed contestant.")
+    for key in retry:
+        del entries[key]["error"]
+        changes.append(dict(action="retry", slot=key))
+    for key, model in replace:
+        previous = entries[key]["model"]
+        if model.casefold() == previous.casefold():
+            raise ValueError("Choose a different replacement.")
+        changes.append(dict(action="replace", slot=key, before=previous, after=model))
+        entries[key] = dict(model=model)
+        state["stage"] = "generate"
+
+
 def resume(args):
     base, work = roots()
     spend = args.authorize_spend
-    choices = args.retry + [key for key, model in args.replace]
-    actions = sum([bool(choices), args.pause, args.cancel, args.drop, args.preflight])
+    actions = sum([bool(args.retry or args.replace), args.pause, args.cancel, args.drop_failed, args.preflight])
     if actions > 1:
         raise ValueError("Run preflight, retry or replacement, continuation, pause or cancellation separately.")
     if args.session:
@@ -319,12 +344,11 @@ def resume(args):
                     preflight.authorize(state["brief"], state["roster"], spend, outstanding_judges=outstanding)
             else:
                 entries = state["entries"]
-                changes = state.setdefault("changes", [])
                 if args.pause or args.cancel:
                     if args.cancel:
                         state["stage"] = "cancelled"
                     else:
-                        changes.append(dict(pause=state["stage"]))
+                        state.setdefault("changes", []).append(dict(action="pause", stage=state["stage"]))
                     save(directory, state)
                     return status(state)
                 failures = [key for key, entry in entries.items() if "error" in entry]
@@ -337,27 +361,10 @@ def resume(args):
                             finalize(directory, state, key, entry)
                     if any("error" in entry and key not in failures for key, entry in entries.items()):
                         return status(state)
-                if args.drop:
-                    if not failures:
-                        raise ValueError("Continue separately to drop all failed contestants.")
-                    if sum(is_complete(state["stage"], e) for e in entries.values()) < 2:
-                        raise ValueError("At least two successful contestants required.")
-                    for key in failures:
-                        changes.append(dict(dropped=key, model=entries.pop(key)["model"]))
-                elif failures and not choices:
+                if failures and not actions:
                     return status(state)
-                elif sorted(choices) != sorted(failures):
-                    raise ValueError("Choose once for each failed contestant.")
-                for key in args.retry:
-                    del entries[key]["error"]
-                    changes.append(dict(retry=key))
-                for key, model in args.replace:
-                    previous = entries[key]["model"]
-                    if model.casefold() == previous.casefold():
-                        raise ValueError("Choose a different replacement.")
-                    changes.append(dict(role="model", slot=key, before=previous, after=model))
-                    entries[key] = dict(model=model)
-                    state["stage"] = "generate"
+                recover_contestants(state, failures, retry=args.retry, replace=args.replace,
+                                    drop_failed=args.drop_failed)
                 report = preflight.authorize(state["brief"], [e["model"] for e in entries.values()], spend)
                 if "renderer" in report and report["renderer"] != state["renderer"]:
                     raise ValueError("Resume with the original Chromium version and capture settings.")

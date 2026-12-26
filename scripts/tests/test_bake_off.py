@@ -44,6 +44,7 @@ class BakeOffTests(unittest.TestCase):
         p = subprocess.run([sys.executable, self.entry, *args], cwd=self.project,
                            env=self.env, capture_output=True, text=True, timeout=90)
         self.assertEqual(p.returncode, expected, p.stdout + p.stderr)
+        self.stderr = p.stderr
         return json.loads(p.stdout)
 
     def preview(self, *args, expected=0):
@@ -534,6 +535,20 @@ class BakeOffTests(unittest.TestCase):
         self.assertCountEqual([c["model"] for c in self.calls("generate")], ["first", "first", "second", "third"])
         self.assertFalse(self.calls("judge"))
 
+    def test_connection_failures_retry_once_and_subscription_limits_stop_immediately(self):
+        self.install()
+        (self.log / "error-generate-first").write_text("stream disconnected before completion")
+        (self.log / "error-generate-second").write_text("You've hit your limit · resets 7pm")
+        (self.log / "error-generate-third").write_text("Connection error.")
+        (self.log / "error-generate-fourth").write_text('{"type":"error","status":529}')
+        blocked = self.start(expected=2, models=("codex:first", "claude:second", "claude:third", "codex:fourth"))
+        self.assertEqual(blocked["failures"], {"E1": "Transient failure.", "E2": "Rate limit.",
+                                               "E3": "Transient failure.", "E4": "Transient failure."})
+        self.assertEqual(self.stderr.strip(), "generate E2 Rate limit.")
+        self.assertCountEqual([c["model"] for c in self.calls("generate")],
+                              ["first", "first", "second", "third", "third", "fourth", "fourth"])
+        self.assertFalse(self.calls("judge"))
+
     def test_pause_then_retry_uses_fresh_consent_and_keeps_the_other_proposal(self):
         self.install()
         problem = self.log / "error-generate-second"
@@ -556,7 +571,8 @@ class BakeOffTests(unittest.TestCase):
             self.assertGreaterEqual(call["seconds"], 0)
             self.assertEqual(call["usage"], {"input_tokens": 54})
         self.assertNotIn("private diagnostic", json.dumps(result))
-        self.assertEqual(result["changes"], [{"pause": "generate"}, {"retry": "E2"}])
+        self.assertEqual(result["changes"], [
+            {"action": "pause", "stage": "generate"}, {"action": "retry", "slot": "E2"}])
 
     def test_replacing_failed_validation_requires_an_eligible_distinct_model_and_the_frozen_package(self):
         self.install()
@@ -584,7 +600,7 @@ class BakeOffTests(unittest.TestCase):
         self.assertTrue(all(c["prompt"] == calls[0]["prompt"] for c in calls))
         self.assertCountEqual([c["model"] for c in self.calls("judge")], ["first", "third"])
         result = json.loads(Path(done["json"]).read_text())
-        self.assertEqual(result["changes"], [{"role": "model", "slot": "E2", "before": "claude:second",
+        self.assertEqual(result["changes"], [{"action": "replace", "slot": "E2", "before": "claude:second",
                                                "after": "codex:third"}])
 
     def test_only_explicit_continuation_builds_a_balanced_vote_for_two_remaining_models(self):
@@ -598,7 +614,7 @@ class BakeOffTests(unittest.TestCase):
         self.assertEqual(len(self.calls("generate")), 3)
         self.assertCountEqual([c["model"] for c in self.calls("judge")], ["first", "third"])
         result = json.loads(Path(done["json"]).read_text())
-        self.assertEqual(result["changes"], [{"dropped": "E2", "model": "claude:second"}])
+        self.assertEqual(result["changes"], [{"action": "drop", "slot": "E2", "model": "claude:second"}])
         for label in ("1", "2"):
             self.assertCountEqual([b["labels"][label] for b in result["ballots"]], ["E1", "E3"])
 
@@ -732,6 +748,7 @@ class BakeOffTests(unittest.TestCase):
         self.brief.unlink()
         self.env.update(TMPDIR=str(self.root), CLAUDECODE="1")
         args = ["resume", "--session", run["session"]]
+        self.assertIn("No failed contestants", self.cli(*args, "--continue", expected=2)["error"])
         self.assertIn("spend", self.cli(*args, expected=2)["error"])
         done = self.cli(*args, "--authorize-spend")
         self.assertEqual(done["session"], run["session"])

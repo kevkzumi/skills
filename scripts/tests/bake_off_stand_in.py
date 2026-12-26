@@ -158,8 +158,11 @@ problem = log / f"error-{stage}-{model}"
 if problem.exists():
     if os.getenv("METER_AFTER_ERROR"):
         (log / "metered").touch()
-    message = problem.read_text() + " private diagnostic"
-    if tool == "codex":
+    diagnostic = problem.read_text()
+    message = diagnostic + " private diagnostic"
+    if diagnostic.startswith("{"):
+        print(diagnostic)
+    elif tool == "codex":
         print(json.dumps({"type": "turn.failed", "error": {"message": message}}))
     elif tool == "claude":
         print(json.dumps(dict(type="result", subtype="success", is_error=True, result=message, usage=usage)))

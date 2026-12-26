@@ -26,7 +26,7 @@ def main():
     resume.add_argument("--replace", action="append", nargs=2, default=[], metavar=("SLOT", "MODEL"))
     resume.add_argument("--pause", action="store_true")
     resume.add_argument("--cancel", action="store_true")
-    resume.add_argument("--continue", dest="drop", action="store_true")
+    resume.add_argument("--continue", dest="drop_failed", action="store_true")
     for command in (start, resume):
         command.add_argument("--authorize-spend", action="store_true")
     args = parser.parse_args()

@@ -9,6 +9,13 @@ import provider_cli
 
 
 TIMEOUT = dict(generate=900, refine=600, judge=600)
+TIMED_OUT = "Timeout."
+TRANSIENT = "Transient failure."
+BILLING = "Billing."
+RATE_LIMIT = "Rate limit."
+RETRYABLE = (TIMED_OUT, TRANSIENT)
+NEEDS_DECISION = (BILLING, RATE_LIMIT)
+
 TEXT_SCHEMA = {"type": "string"}
 CLAUDE_ALIASES = ("opus", "sonnet", "haiku", "fable")
 AUTHOR = r"(?:author[*_ \t]*:|(?:written|submitted|authored|prepared) by\b)"
@@ -90,18 +97,25 @@ def failure(out, err, fallback):
             continue
         if not isinstance(event, dict):
             continue
-        if event.get("is_error") or event.get("type") in ("error", "turn.failed"):
-            messages.extend(str(event.get(key, "")) for key in ("message", "result", "subtype"))
         result = event.get("result")
-        if isinstance(result, dict) and result.get("error"):
-            messages.append(str(result["error"]))
-        if event.get("error"):
-            messages.append(str(event["error"]))
+        for fields in (event, result):
+            if isinstance(fields, dict):
+                messages.extend(str(fields[key]) for key in ("error", "status", "status_code", "statusCode", "code")
+                                if key in fields)
+        if event.get("is_error") or event.get("type") in ("error", "turn.failed"):
+            messages.extend(str(event.get(key, "")) for key in ("message", "subtype"))
+            if isinstance(result, str):
+                messages.append(result)
+            elif isinstance(result, dict):
+                messages.append(str(result.get("message", "")))
     message = "\n".join(messages)
-    for kind, pattern in (("Billing.", r"billing|payment|credits|insufficient[_ ]quota|overage|\b402\b"),
-                          ("Rate limit.", r"rate[_ -]?limit|\b429\b|quota|usage limit|too many requests"),
-                          ("Timeout.", r"timeout|timed out"),
-                          ("Transient failure.", r"overloaded|temporar|connection reset|\b50[0234]\b")):
+    for kind, pattern in (
+        (BILLING, r"billing|payment|credits|insufficient[_ ]quota|overage|\b402\b"),
+        (RATE_LIMIT, r"rate[_ -]?limit|\b429\b|quota|usage limit|too many requests|hit your (?:[\w-]+ )*limit\b"),
+        (TIMED_OUT, r"timeout|timed out"),
+        (TRANSIENT, r"overloaded|temporar|stream disconnected|connection (?:reset|error|closed|refused)"
+                    r"|ECONNRESET|\b(?:50[0234]|529)\b"),
+    ):
         if re.search(pattern, message, re.I):
             return kind
     return fallback
@@ -133,7 +147,7 @@ def call(tool, name, stage, prompt, schema, screenshots=(), *, scratch=None):
         except ValueError as error:
             reason = str(error) if isinstance(error, provider_cli.ProviderError) else "Provider failure."
             if status is None:
-                reason = "Timeout."
+                reason = TIMED_OUT
             if stage != "judge":
                 reason = failure(out, err, reason)
             raise provider_cli.ProviderError(reason, getattr(error, "metadata", None)) from None
