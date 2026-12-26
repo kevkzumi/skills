@@ -30,7 +30,7 @@ def known_identity(identity):
     return r"[*_: \t`]*(?:" + "|".join(map(re.escape, names)) + r")\b"
 
 
-def proposal_sections(text, sections):
+def parse_proposal(text, sections):
     if not text.startswith("## "):
         raise ValueError("Expected the approved Markdown headings.")
     headings = []

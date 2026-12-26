@@ -316,7 +316,7 @@ class BakeOffTests(unittest.TestCase):
         done = self.start(models=models)
         self.assertEqual(done["stage"], "complete")
         path = Path(done["json"])
-        result, html, markdown = self.reports(done)
+        result, html, markdown = self.read_and_check_reports(done)
         for report in (html, markdown):
             self.assertIn("Joint winners", report)
             self.assertIn("3 points", report)
@@ -501,7 +501,7 @@ class BakeOffTests(unittest.TestCase):
                 self.assertEqual(call["requested_model"], "second")
                 self.assertEqual(call["resolved_models"], ["resolved-second"])
 
-    def reports(self, done):
+    def read_and_check_reports(self, done):
         result = json.loads(Path(done["json"]).read_text())
         html, markdown = (Path(done[key]).read_text() for key in ("html", "markdown"))
         self.assertEqual(reports.render(result), (html, markdown))
@@ -521,7 +521,7 @@ class BakeOffTests(unittest.TestCase):
             schema = judge["schema"]["properties"]
             self.assertCountEqual(schema["nominations"]["required"], ["Cost", "Resilience"])
             self.assertCountEqual(schema["reviews"]["required"], ["1", "2", "3"])
-        result, html, markdown = self.reports(done)
+        result, html, markdown = self.read_and_check_reports(done)
         for report in (html, markdown):
             for text in ("Joint winners", "E1, E2, E3", "3 points", "1 first choice", "codex:first",
                          "Use SQLite.", "Use Files.", "Use Log.", "Cost", "Split vote", "E2 received 1",
@@ -549,22 +549,28 @@ class BakeOffTests(unittest.TestCase):
 
     def test_reports_display_participant_markup_as_literal_text(self):
         self.install()
+        criterion = self.plan["criteria"][0] = "Safety <risk> & recovery"
+        example = "Map<Id, Host> -> A & B"
         markup = '</p><script>alert(1)</script><img src="https://invalid.test/track">'
         link = "![remote](https://invalid.test/image)"
-        proposal = (f"## Approach\n{markup}\n~~~\n## Example\n~~~\n\n{link}\n"
+        proposal = (f"## Approach\n{example}\n{markup}\n~~~\n## Example\n~~~\n\n{link}\n"
                     "## Conflict resolution\nMerge.\n## Tradeoffs\nDisk.")
         (self.log / "fault-generate-first").write_text(json.dumps(dict(submission=proposal)))
-        review = dict(critique={"Cost": markup, "Resilience": "Low"}, borrow=link)
+        review = dict(critique={criterion: markup, "Resilience": "Low"}, borrow=link)
         ballot = dict(ranking=["1", "2"], reviews={"1": review, "2": review},
                       nominations={name: dict(choice="1", reason="Example \ud800") for name in self.plan["criteria"]})
         (self.log / "fault-judge-second").write_text(json.dumps(ballot))
-        result, html, markdown = self.reports(self.start())
+        result, html, markdown = self.read_and_check_reports(self.start())
         self.assertIn(markup, result["entries"]["E1"]["proposal"])
-        for report in (html, markdown):
-            self.assertNotIn("<script>", report)
-            self.assertNotIn("<img", report)
-            self.assertIn("&lt;script&gt;alert(1)", report)
-            self.assertIn("## Example", report)
+        self.assertNotIn("<script>", html)
+        self.assertNotIn("<img", html)
+        self.assertIn("&lt;script&gt;alert(1)", html)
+        self.assertIn("Map&lt;Id, Host&gt; -&gt; A &amp; B", html)
+        self.assertIn("Safety &lt;risk&gt; &amp; recovery", html)
+        self.assertIn("## Example", html)
+        self.assertIn(r"### Safety \<risk\> \& recovery", markdown)
+        self.assertIn(f"\n    {example}\n    {markup}\n    ~~~\n    ## Example\n    ~~~", markdown)
+        self.assertGreaterEqual(markdown.count("\n    " + markup), 3)
         self.assertGreaterEqual(markdown.count("\n    " + link), 3)
         self.assertNotIn('href="https:', html)
 
@@ -815,7 +821,7 @@ class BakeOffTests(unittest.TestCase):
         self.assertTrue(all(c["prompt"] == calls[0]["prompt"] for c in calls))
         self.assertEqual(len(self.calls("judge")), 2)
         self.assertEqual(len(result["attempts"]), 5)
-        for report in self.reports(done)[1:]:
+        for report in self.read_and_check_reports(done)[1:]:
             self.assertIn("Duration unknown", report)
             self.assertIn("Usage unavailable", report)
             self.assertIn("interrupted", report)
@@ -936,7 +942,7 @@ class BakeOffTests(unittest.TestCase):
         self.assertEqual(result["changes"], [{"action": "replace", "stage": "judge", "slot": "E2",
                                                "before": "claude:second", "after": "agy:third"}])
         self.assertNotIn("rejected secret", json.dumps(result))
-        for report in self.reports(done)[1:]:
+        for report in self.read_and_check_reports(done)[1:]:
             self.assertIn("Judge E2 · claude:second → agy:third", report)
             self.assertIn("Judge agy:third", report)
             self.assertIn("Self rank N/A", report)

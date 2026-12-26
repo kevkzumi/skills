@@ -83,7 +83,7 @@ def accept(directory, state, key, task, answer, identity):
     if not isinstance(source, str) or len(answer) != 1:
         raise ValueError("Missing submission.")
     proposal = anonymize(source, identity)
-    participants.proposal_sections(proposal, state["brief"]["sections"])
+    participants.parse_proposal(proposal, state["brief"]["sections"])
     task["proposal"] = proposal
     task["source"] = key + ".md"
     (directory / task["source"]).write_text(source, encoding="utf-8")

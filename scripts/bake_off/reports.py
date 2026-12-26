@@ -15,12 +15,12 @@ def render(result):
         tag = tag or f"h{level}"
         html.append(f"<{tag}>{escape(text)}</{tag}>")
         safe = re.sub(r"([^\w .:,·→/-])", r"\\\1", text)
-        md.append("#" * level + " " + escape(safe, quote=False))
+        md.append("#" * level + " " + safe)
 
     def paragraph(text, style=""):
         html.append(f'<p class="{style}">{escape(text)}</p>')
         # Every line is literal, even if the model included a fence or a link.
-        md.append("\n".join("    " + line for line in escape(text, quote=False).splitlines()))
+        md.append("\n".join("    " + line for line in text.splitlines()))
 
     def section(anchor, title):
         html.append(f'<section id="{anchor}">')
@@ -59,7 +59,7 @@ def render(result):
             label = "Download mockup source"
         else:
             label = "Download original proposal"
-            for title, body in participants.proposal_sections(entry["proposal"], result["brief"]["sections"]):
+            for title, body in participants.parse_proposal(entry["proposal"], result["brief"]["sections"]):
                 heading(title, 4)
                 paragraph(body)
         html.append(f'<a download href="{source}">{label}</a>')
