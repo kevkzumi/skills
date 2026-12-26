@@ -149,8 +149,8 @@ def inspect(tool, mode, choices):
     flags = (arg for arg in participants.flags(tool) if arg.startswith("--"))
     required = (*provider_cli.OUTPUT_FLAGS[tool], *flags, "--model")
     missing = [arg for arg in dict.fromkeys(required) if arg not in options]
-    image = ("--image" in options if tool == "codex" else
-             tool == "claude" and "--input-format" in options and "--verbose" in options and "stream-json" in help_text)
+    image = tool in provider_cli.IMAGE_FLAGS and all(
+        arg in (options if arg.startswith("--") else help_text) for arg in provider_cli.IMAGE_FLAGS[tool])
     result.update(missing=missing, image_route="verified" if image else "unsupported")
     if tool == "codex":
         code, status = probe(tool, "login", "status")
@@ -257,15 +257,15 @@ def distinct_choices(models, *, synthesis=False):
     return choices
 
 
-def authorize(brief, models, spend, *, outstanding_judges=None, synthesis=False):
+def authorize(brief, models, spend, *, outstanding=None, judging=False, synthesis=False):
     choices = distinct_choices(models, synthesis=synthesis)
     if not spend:
         raise ValueError("Billing or overages uncertain. Obtain explicit spend authorization.")
     report = inventory(brief, choices)
-    for model in models if outstanding_judges is None else outstanding_judges:
+    for model in models if outstanding is None else outstanding:
         tool, name = model.split(":")
         check_model(tool, name, report["providers"][tool])
-    if outstanding_judges is not None:
+    if judging:
         return report
     if brief["mode"] == "ui":
         report["renderer"] = visual.environment(brief)

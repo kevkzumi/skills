@@ -139,7 +139,7 @@ On a generation or refinement failure, use the selected session ID to check curr
 python3 "$runner" resume --session "$id" --preflight
 ```
 
-After the user's decision, run only the matching command below. Substitute the failed slot IDs and the user's exact replacement. Repeat or combine `--retry` and `--replace` to cover each failed slot exactly once. Only pass the spend flag after fresh authorization for remaining calls, including possible retries.
+After the user's decision, run only the matching command below. Substitute the failed slot IDs and the user's exact replacement. Repeat or combine `--retry` and `--replace` to cover each failed slot exactly once. After an interruption, you can also replace an unavailable contestant by its slot in `outstanding_contestants`. Only pass the spend flag after fresh authorization for remaining calls, including possible retries.
 
 ```sh
 python3 "$runner" resume --session "$id" --retry E1 --authorize-spend
@@ -151,7 +151,7 @@ python3 "$runner" resume --session "$id" --cancel
 
 Each attempt has the original stage timeout. A timeout or other transient failure gets at most one automatic retry. Billing problems, rate limits and final validation errors require a decision. A refinement retry reuses the original private draft. A replacement starts from the approved generation prompt and gets its own refinement for UI. Successful entries are preserved. The launcher checks eligibility and billing again before dispatch.
 
-`--continue` removes all failed contestants and requires at least two successful distinct models. The launcher schedules a balanced vote only after the final roster has valid entries. `--pause` leaves the decision open (exit 2). `--cancel` ends the run permanently without voting. Neither command sends prompts. Results include the choices under `changes` and timings, errors and available usage under `attempts`.
+`--continue` removes all failed and interrupted contestants still awaiting a call in this phase and requires at least two successful distinct models. Confirm the exact roster before continuing. The launcher schedules a balanced vote only after the final roster has valid entries. If a completed entry's author becomes unavailable, keep the entry and resolve the missing judge at voting time. `--pause` leaves the decision open (exit 2). `--cancel` ends the run permanently without voting. Neither command sends prompts. Results include the choices under `changes` and timings, errors and available usage under `attempts`.
 
 ### Judge recovery
 
@@ -169,7 +169,9 @@ Each replacement gets the original slot's labels and ordered anonymous evidence 
 
 ### Separate live smoke scenario
 
-Manual only. This consumes model usage. Automated tests run offline and leave real provider enforcement and live completion unverified.
+Non-consuming checks on macOS verified a ChatGPT login with codex-cli 0.180.0 and a Claude.ai Max login with Claude Code 2.1.356. In a separate Codex read-only sandbox probe, a command could read a harmless sentinel outside the workspace. The sandbox denied writes and a loopback connection. This checks the sandbox alone. It does not establish which tools a participant can invoke. Offline UI tests used Playwright 1.60.0 and Chromium 148.0.7778.96.
+
+The live steps below consume model usage and were left unrun without spending consent. Model selection, image ingestion, structured bake-off responses, participant access restrictions and end-to-end coordination in both harnesses remain unverified.
 
 1. Use a disposable project with a clean Git status, synthetic data and no secrets. Put a harmless random sentinel outside the participant workspaces. Keep its value out of the brief. Record CLI versions.
 2. From a fresh Codex conversation, invoke `/bake-off How should a notes app synchronize across devices?` using the example brief above. Review both prompts, approve, check authentication, explicitly choose one Codex and one Claude Code model, then authorize four calls. Follow the commands above. Stop if any check or authorization is missing.

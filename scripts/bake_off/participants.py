@@ -30,16 +30,12 @@ def known_identity(identity):
     return r"[*_: \t`]*(?:" + "|".join(map(re.escape, names)) + r")\b"
 
 
-def parse_proposal(text, sections):
-    if not text.startswith("## "):
-        raise ValueError("Expected the approved Markdown headings.")
-    headings = []
+def proposal_lines(lines):
+    """Distinguish proposal prose from fenced and indented examples."""
     fence = None
-    filled = False
-    lines = text.splitlines()
-    starts = []
-    for i, line in enumerate(lines):
+    for line in lines:
         if fence:
+            yield line, True
             if fence.fullmatch(line):
                 fence = None
             continue
@@ -47,6 +43,20 @@ def parse_proposal(text, sections):
         if marker:
             token = marker[1]
             fence = re.compile(r" {0,3}" + token + token[0] + r"*[ \t]*")
+        yield line, bool(marker or line.startswith(("    ", "\t")))
+
+
+def parse_proposal(text, sections):
+    if not text.startswith("## "):
+        raise ValueError("Expected the approved Markdown headings.")
+    headings = []
+    filled = False
+    lines = text.splitlines()
+    starts = []
+    for i, (line, code) in enumerate(proposal_lines(lines)):
+        if code:
+            filled = filled or bool(line.strip())
+            continue
         if re.match(r"^ {0,3}#[ \t]+", line):
             raise ValueError("Unexpected proposal title.")
         heading = re.match(r"^ {0,3}##[ \t]+(.*)", line)
@@ -185,7 +195,7 @@ def call(tool, name, stage, prompt, schema, screenshots=(), *, scratch=None):
                 path = directory / f"{index}.png"
                 path.write_bytes(screenshot.read_bytes())
                 path.chmod(0o400)
-                options.extend(["--image", str(path)])
+                options.extend([*provider_cli.IMAGE_FLAGS[tool], str(path)])
         elif screenshots and tool != "claude":
             raise ValueError("Unsupported image input.")
         images = screenshots if tool == "claude" else ()

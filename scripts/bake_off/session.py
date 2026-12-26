@@ -124,7 +124,14 @@ def save(directory, state, name="state", *, indent=None):
 
 def anonymize(source, identity):
     text = re.sub(r"\A---\s*\n.*?\n---\s*\n", "", source.strip(), flags=re.S)
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    # Keep examples literal while removing prose comments, including multiline ones.
+    examples = {}
+    lines = text.splitlines()
+    for i, (line, code) in enumerate(participants.proposal_lines(lines)):
+        if code:
+            lines[i] = uuid.uuid4().hex
+            examples[lines[i]] = line
+    text = re.sub(r"<!--.*?-->", "", "\n".join(lines), flags=re.S)
     start = r"^[ \t#>]*"
     prefix = start + r"(?:(?:[-+*]|\d+[.)])[ \t]+)?[*_]*"
     author = participants.AUTHOR
@@ -136,7 +143,8 @@ def anonymize(source, identity):
     attribution = rf"(?:{start}[*_]*{author}|{prefix}{author}{known})"
     grouped = rf"{participants.GENERATED}.*(?=\n{attribution})"
     byline = rf"(?:{attribution}|{prefix}(?:{grouped}|{signature}{known})).*"
-    return re.sub(byline, "", header + separator + body, flags=re.I | re.M).strip()
+    text = re.sub(byline, "", header + separator + body, flags=re.I | re.M)
+    return "\n".join(examples.get(line, line) for line in text.splitlines()).strip()
 
 
 def accept(directory, state, key, task, answer, identity):
@@ -325,6 +333,7 @@ def advance(directory, state, work):
                 preflight.recheck(state, [task for task in entries.values() if needs_call("refine", task)])
             else:
                 state.update(stage="judge", slots=dict(zip(entries, voting.schedule(authors))))
+                preflight.recheck(state, state["slots"].values())
             save(directory, state)
     for draft in directory.glob("*-initial.png"):
         draft.unlink()
@@ -383,12 +392,18 @@ def status(state):
     return dict(session=state["session"], stage=state["stage"], objective=state["brief"]["objective"],
                 models=state["roster"], completed=completed, remaining=remaining,
                 pending_validation=pending, next=operation, failures=failures,
+                outstanding_contestants={key: e["model"] for key, e in entries.items()
+                                         if not slots and needs_call(state["stage"], e)},
                 outstanding_judges={key: s["judge"] for key, s in slots.items() if needs_call("judge", s)},
                 failed_models={key: participants.model_for((slots or entries)[key]) for key in failures})
 
 
 def recover(state, tasks, failures, *, retry, replace, drop_failed):
     changes = state.setdefault("changes", [])
+    # An interrupted participant can become unavailable before reporting a failure.
+    replacements = {key for key, _ in replace}
+    failures = failures + [key for key, task in tasks.items()
+                           if (drop_failed or key in replacements) and needs_call(state["stage"], task)]
     if drop_failed:
         if not failures:
             raise ValueError("No failed contestants to drop. Resume without --continue.")
@@ -399,9 +414,6 @@ def recover(state, tasks, failures, *, retry, replace, drop_failed):
         return
     choices = retry + [key for key, model in replace]
     if state["stage"] == "judge" and replace:
-        # An interrupted judge may be unavailable before it can report a failure.
-        interrupted = [key for key, task in tasks.items() if key in choices and needs_call("judge", task)]
-        failures = failures + interrupted
         substitutes = [c["after"] for c in changes if c.get("stage") == "judge" and c["action"] == "replace"]
         preflight.distinct_choices(state["roster"] + substitutes + [model for _, model in replace])
     if sorted(choices) != sorted(failures):
@@ -473,9 +485,9 @@ def resume(args):
                 return status(state)
             recover(state, tasks, failures, retry=args.retry, replace=args.replace, drop_failed=args.drop_failed)
             models = [participants.model_for(task) for task in tasks.values()]
-            outstanding = [s["judge"] for s in tasks.values() if needs_call("judge", s)] if judging else None
+            outstanding = [participants.model_for(task) for task in tasks.values() if needs_call(state["stage"], task)]
             if not judging or outstanding:
-                report = preflight.authorize(state["brief"], models, spend, outstanding_judges=outstanding)
+                report = preflight.authorize(state["brief"], models, spend, outstanding=outstanding, judging=judging)
                 if "renderer" in report and report["renderer"] != state["renderer"]:
                     raise ValueError("Resume with the original Chromium version and capture settings.")
                 state.update(report)

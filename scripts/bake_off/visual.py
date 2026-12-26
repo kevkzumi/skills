@@ -15,6 +15,11 @@ class Inspector(HTMLParser):
         self.inside = False
 
     def check_css(self, css):
+        # An image-set candidate may use a bare string instead of url().
+        for candidates in re.findall(r"""image-set\(((?:[^()'"]|"[^"]*"|'[^']*'|\([^()]*\))*)\)""", css, re.I):
+            for url in re.findall(r"""(?:^|,)\s*("[^"]*"|'[^']*')""", candidates):
+                if not url[1:].lower().startswith(("data:", "#")):
+                    self.errors.add("Remove external or missing CSS assets.")
         # Consume a whole quoted URL so fragments inside SVG data are not scanned as CSS.
         for match in re.finditer(r"""@import\b|url\((\s*"[^"]*"\s*|\s*'[^']*'\s*|[^)]*)\)""", css, re.I):
             url = match[1]
@@ -42,8 +47,10 @@ class Inspector(HTMLParser):
         attrs = {key: (value or "").strip().lower() for key, value in attrs}
         if tag == "style":
             self.in_style = True
-        if "style" in attrs:
-            self.check_css(attrs["style"])
+        for key in ("style", "fill", "stroke", "filter", "mask", "clip-path", "cursor",
+                    "marker", "marker-start", "marker-mid", "marker-end"):
+            if key in attrs:
+                self.check_css(attrs[key])
         if (tag in ("script", "iframe", "embed", "object", "base", "frame")
                 or any(key.startswith("on") for key in attrs) or attrs.get("http-equiv") == "refresh"):
             self.errors.add("Scripts or active content are prohibited.")
@@ -105,7 +112,12 @@ def capture(source, brief, identity):
                 blocked.append(True)
                 route.abort()
 
+            def check_policy(message):
+                if message.type == "error" and "Content Security Policy" in message.text:
+                    blocked.append(True)
+
             page.context.route("**/*", abort)
+            page.on("console", check_policy)
             # Serve the document once from memory. Apply the policy before any markup is parsed.
             url = "https://mockup.invalid/"
             headers = {
@@ -130,14 +142,17 @@ def capture(source, brief, identity):
             def approved_fields(value):
                 if isinstance(value, dict):
                     for key, item in value.items():
-                        if key.lower() in ("provider", "model") and isinstance(item, str) and item.strip():
+                        if key.lower() in ("provider", "model", "author") and isinstance(item, str) and item.strip():
                             yield f"{key}: {item.strip()}"
+                        if re.fullmatch(participants.BYLINE, key, re.I) and isinstance(item, str) and item.strip():
+                            yield f"{key} {item.strip()}"
                         yield from approved_fields(item)
                 elif isinstance(value, list):
                     for item in value:
                         yield from approved_fields(item)
                 elif isinstance(value, str):
-                    yield from re.findall(r"\b(?:model|provider):[ \t]*[^\n,;|·]+", value, re.I)
+                    yield from re.findall(rf"\b(?:(?:model|provider):|{participants.BYLINE})[ \t]*[^\n,;|·]+",
+                                          value, re.I)
 
             for field in sorted(set(approved_fields(brief)), key=len, reverse=True):
                 text = re.sub(rf"\b{re.escape(field.strip())}(?!\w)", "", text, flags=re.I)

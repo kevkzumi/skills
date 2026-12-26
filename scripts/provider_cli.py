@@ -11,6 +11,10 @@ OUTPUT_FLAGS = {
     "agy": ("--input-format", "--output-format", "--json-schema"),
     "claude": ("--output-format", "--json-schema"),
 }
+IMAGE_FLAGS = {
+    "codex": ("--image",),
+    "claude": ("--input-format", "stream-json", "--verbose"),
+}
 
 
 def command(tool, flags, directory, schema, name, model, *, stream=False):
@@ -31,7 +35,7 @@ def command(tool, flags, directory, schema, name, model, *, stream=False):
         raise ValueError("Unsupported provider.")
     format_flag, schema_flag = OUTPUT_FLAGS[tool]
     if stream:
-        flags = [*flags, "--input-format", "stream-json", "--verbose"]
+        flags = [*flags, *IMAGE_FLAGS[tool]]
     output = "stream-json" if stream else "json"
     command = [tool, *flags, format_flag, output, schema_flag, json.dumps(schema)]
     if model is not None:
@@ -117,11 +121,11 @@ def parse(tool, stdout, directory, name, model, *, stream=False, object_pairs_ho
         stdout = stdout.strip().rpartition("\n")[2]
     envelope = json.loads(stdout, object_pairs_hook=object_pairs_hook)
     if not isinstance(envelope, dict) or envelope.get("type") != "result":
-        raise ValueError("Reviewer did not return a successful result envelope.")
+        raise ValueError("Claude Code did not return a successful result envelope.")
     model_usage = envelope.get("modelUsage")
     resolved = [key for key in model_usage if key.strip()] if isinstance(model_usage, dict) else []
     metadata = identity(tool, model, resolved)
     metadata.update(usage=envelope.get("usage"), model_usage=model_usage)
     if envelope.get("subtype") != "success" or envelope.get("is_error") is not False:
-        raise ProviderError("Reviewer did not return a successful result envelope.", metadata)
+        raise ProviderError("Claude Code did not return a successful result envelope.", metadata)
     return envelope.get("structured_output"), metadata

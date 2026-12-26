@@ -41,7 +41,7 @@ Explain the selected session's completed work, responses awaiting local validati
 
 ## Recover failed contestants
 
-During generation or refinement, report rate limits and billing problems immediately. The launcher retries a transient failure or timeout once. If a call still fails or the final submission fails validation, show the affected models and reasons from `failed_models` and `failures`. Keep all entries private.
+During generation or refinement, report rate limits and billing problems immediately. The launcher retries a transient failure or timeout once. If a call still fails or the final submission fails validation, show the affected models and reasons from `failed_models` and `failures`. After interruption, offer replacement or continuation if a model in `outstanding_contestants` becomes unavailable. Explain that continuation drops every unfinished slot in this phase. Keep all entries private.
 
 Use the [recovery commands](RUNNING.md#contestant-recovery) to check current eligibility and billing. Offer the user a retry or their choice of eligible replacement for each failed contestant. They can instead continue with all successful contestants if at least two distinct models succeeded, pause for later, or cancel permanently. Never infer a choice from a previous preference. Explain the new call count, including a new draft and private refinement for each UI replacement. Confirm the final roster, capability limits and spending authorization before dispatch. If a choice or permission is missing, leave the run paused.
 
