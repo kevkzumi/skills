@@ -128,8 +128,10 @@ import tempfile
 runner, choice = sys.argv[1:]
 sys.path.insert(0, str(Path(runner).resolve().parents[4] / "scripts"))
 from bake_off import participants, visual
+import provider_cli
 
 tool, name = choice.split(":")
+identity = provider_cli.identity(tool, name)
 schema = participants.object_schema(dict(codes=participants.TEXT_SCHEMA))
 prompt = dict(instructions="Read the two six-digit codes in attachment order, separated by one space. No tools.")
 with tempfile.TemporaryDirectory() as temp:
@@ -137,7 +139,7 @@ with tempfile.TemporaryDirectory() as temp:
     images = []
     for i, code in enumerate(codes):
         html = f'<html><body style="font:72px monospace">{code}</body></html>'
-        feedback, png = visual.capture(html, dict(viewport=[400, 130], appearance="light"))
+        feedback, png = visual.capture(html, dict(viewport=[400, 130], appearance="light"), identity)
         if feedback["errors"]:
             sys.exit(str(feedback))
         path = Path(temp) / f"{i}.png"

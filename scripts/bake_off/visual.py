@@ -123,6 +123,22 @@ def capture(source, brief, identity):
             if page.evaluate("() => [...document.images].some(i => !i.naturalWidth)"):
                 feedback["errors"].append("Missing image asset.")
             text = page.evaluate("() => document.body?.innerText || ''")
+
+            # Exclude complete approved fields so a shared brand name cannot hide another credit.
+            def approved_fields(value):
+                if isinstance(value, dict):
+                    for key, item in value.items():
+                        if key.lower() in ("provider", "model") and isinstance(item, str) and item.strip():
+                            yield f"{key}: {item.strip()}"
+                        yield from approved_fields(item)
+                elif isinstance(value, list):
+                    for item in value:
+                        yield from approved_fields(item)
+                elif isinstance(value, str):
+                    yield from re.findall(r"\b(?:model|provider):[ \t]*[^\n,;|·]+", value, re.I)
+
+            for field in sorted(set(approved_fields(brief)), key=len, reverse=True):
+                text = re.sub(rf"\b{re.escape(field.strip())}(?!\w)", "", text, flags=re.I)
             known = participants.known_identity(identity)
             if re.search(rf"^\s*{participants.BYLINE}|\b{participants.SIGNATURE}{known}", text, re.I | re.M):
                 feedback["errors"].append("Remove visible author attribution.")
