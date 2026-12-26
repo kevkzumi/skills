@@ -1,6 +1,6 @@
 """Freeze independent entries before a blind vote in user-local storage."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import json
@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
+import sys
 import tempfile
 import time
 import uuid
@@ -17,19 +19,22 @@ import provider_cli
 from . import participants, preflight, visual, voting
 
 
-def root():
+def roots():
     project = Path.cwd().resolve()
     storage = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state"))
     sessions = storage / "bake-off" / hashlib.sha256(os.fsencode(project)).hexdigest()
-    if any(path.resolve().is_relative_to(project) for path in (sessions, Path(tempfile.gettempdir()))):
+    work = storage / "bake-off-work"
+    if any(path.resolve().is_relative_to(project) for path in (sessions, work, Path(tempfile.gettempdir()))):
         raise ValueError("Choose XDG_STATE_HOME and TMPDIR outside the project.")
-    return sessions
+    return sessions, work
 
 
-def save(directory, state):
-    temp = directory / "state.tmp"
-    temp.write_text(json.dumps(state))
-    temp.replace(directory / "state.json")
+def save(directory, state, name="state", *, indent=None):
+    path = directory / (name + ".json")
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(state, indent=indent))
+    temp.replace(path)
+    return path
 
 
 def anonymize(source, identity):
@@ -124,16 +129,33 @@ def finalize(directory, state, key, task):
     save(directory, state)
 
 
+def is_complete(stage, task):
+    if stage == "judge":
+        return "ballot" in task
+    return "source" in task or stage == "generate" and "original" in task
+
+
+def needs_call(stage, task):
+    return "pending" not in task and "error" not in task and not is_complete(stage, task)
+
+
 def phase(directory, state, tasks, scratch):
     stage = state["stage"]
-    for key, task in tasks.items():
-        if "pending" in task:
-            finalize(directory, state, key, task)
-    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+    interrupted = False
+
+    def stop(signum, frame):
+        nonlocal interrupted
+        interrupted = True
+        print("Saving in-flight calls before pausing. Use resume to continue.", file=sys.stderr)
+
+    with ExitStack() as stack, ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        previous = signal.signal(signal.SIGINT, stop)
+        stack.callback(signal.signal, signal.SIGINT, previous)
         running = {}
         for key, task in tasks.items():
-            if ("error" in task or "source" in task or "ballot" in task
-                    or stage == "generate" and "original" in task):
+            if interrupted:
+                break
+            if not needs_call(stage, task):
                 continue
             model = task["judge"] if stage == "judge" else task["model"]
             prompt, schema = participants.request(state, stage, task)
@@ -168,6 +190,8 @@ def phase(directory, state, tasks, scratch):
             # Collect every UI response before starting slow local renders.
             if "pending" in task and (stage == "judge" or state["brief"]["mode"] == "written"):
                 finalize(directory, state, key, task)
+    if interrupted:
+        raise SystemExit(130)
     for key, task in tasks.items():
         if "pending" in task:
             finalize(directory, state, key, task)
@@ -188,21 +212,20 @@ def locked(directory):
 
 
 def start(package):
-    directory = root() / uuid.uuid4().hex
+    sessions, work = roots()
+    directory = sessions / uuid.uuid4().hex
     directory.mkdir(parents=True)
     entries = {f"E{i}": dict(model=model) for i, model in enumerate(package["roster"], 1)}
     state = dict(package, entries=entries, session=directory.name, stage="generate", attempts=[],
                  scratch=uuid.uuid4().hex)
     with locked(directory):
         save(directory, state)
-        return advance(directory, state)
+        return advance(directory, state, work)
 
 
-def advance(directory, state):
+def advance(directory, state, work):
     # Keep disposable participant inputs away from session records and the target project.
-    scratch = directory.parents[2] / "bake-off-work" / uuid.UUID(hex=state["scratch"]).hex
-    if scratch.resolve().is_relative_to(Path.cwd().resolve()):
-        raise ValueError("Keep participant workspaces outside the project.")
+    scratch = work / uuid.UUID(hex=state["scratch"]).hex
     if scratch.exists():
         shutil.rmtree(scratch)
     scratch.mkdir(parents=True)
@@ -226,10 +249,7 @@ def advance(directory, state):
     slots = state["slots"].values()
     result = dict(voting.tally(authors, slots, state["brief"]["criteria"]), authors=authors,
                   entries=entries, brief=state["brief"], attempts=state["attempts"], session=state["session"])
-    path = directory / "results.json"
-    temp = directory / "results.tmp"
-    temp.write_text(json.dumps(result, indent=2))
-    temp.replace(path)
+    path = save(directory, result, "results", indent=2)
     state["stage"] = "complete"
     save(directory, state)
     return dict(stage="complete", session=state["session"], winners=result["winners"], authors=authors,
@@ -240,9 +260,9 @@ def status(state):
     entries = state["entries"]
     ui = state["brief"]["mode"] == "ui"
     slots = state.get("slots", {})
-    completed = dict(generate=sum("source" in e or "original" in e for e in entries.values()),
-                     refine=sum("source" in e for e in entries.values()) if ui else 0,
-                     judge=sum("ballot" in s for s in slots.values()))
+    completed = dict(generate=sum(is_complete("generate", e) for e in entries.values()),
+                     refine=sum(is_complete("refine", e) for e in entries.values()) if ui else 0,
+                     judge=sum(is_complete("judge", s) for s in slots.values()))
     failures = {key: task["error"] for key, task in (slots or entries).items() if "error" in task}
     remaining = {stage: count - completed[stage] for stage, count in state["calls"].items()}
     pending = sum("pending" in task for task in (slots or entries).values())
@@ -256,15 +276,16 @@ def status(state):
 
 
 def resume(session, spend):
+    base, work = roots()
     if session:
-        directory = root() / uuid.UUID(hex=session).hex
+        directory = base / uuid.UUID(hex=session).hex
         with locked(directory):
             state = json.loads((directory / "state.json").read_text())
             if state["stage"] == "complete":
                 raise ValueError("Session already complete.")
             if state["stage"] == "judge":
                 outstanding = [slot["judge"] for slot in state["slots"].values()
-                               if not ("ballot" in slot or "pending" in slot or "error" in slot)]
+                               if needs_call("judge", slot)]
                 if outstanding:
                     preflight.authorize(state["brief"], state["roster"], spend, outstanding_judges=outstanding)
             else:
@@ -275,11 +296,11 @@ def resume(session, spend):
                 if "seconds" not in attempt:
                     attempt.update(error="interrupted", seconds=None)
             save(directory, state)
-            return advance(directory, state)
+            return advance(directory, state, work)
     if spend:
         raise ValueError("Choose an incomplete session in this project.")
     sessions = []
-    for path in sorted(root().glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+    for path in sorted(base.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         if path.parent.is_symlink() or path.is_symlink():
             continue
         state = json.loads(path.read_text())

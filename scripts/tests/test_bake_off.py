@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -559,7 +560,7 @@ class BakeOffTests(unittest.TestCase):
         self.cli("resume", "--session", first["session"], "--authorize-spend", expected=2)
         self.assertEqual(len(self.calls("judge")), 6)
 
-    def interrupt(self, stage):
+    def interrupt(self, stage, *, graceful=False):
         start = [sys.executable, self.entry, "start", "--brief", self.brief, "--approve", self.preview()["digest"],
                  "--model", "codex:first", "--model", "claude:second", "--authorize-spend"]
         with subprocess.Popen(start, cwd=self.project, env=dict(self.env, BLOCK=stage + "-second")) as process:
@@ -567,14 +568,16 @@ class BakeOffTests(unittest.TestCase):
                 deadline = time.monotonic() + 45
                 while process.poll() is None and time.monotonic() < deadline:
                     sessions = self.cli("resume")["sessions"]
-                    if stage == "refine" and sessions:
-                        self.assertIn("pending_validation", sessions[0])
                     if (sessions and (sessions[0]["pending_validation"] if stage == "refine"
                                       else sessions[0]["completed"][stage]) == 1
                             and len(list(self.log.glob(stage + "-*.json"))) == 2):
                         active = self.cli("resume", "--session", sessions[0]["session"],
                                           "--authorize-spend", expected=2)
                         self.assertIn("active", active["error"])
+                        if graceful:
+                            process.send_signal(signal.SIGINT)
+                            (self.log / "release").touch()
+                            self.assertEqual(process.wait(timeout=10), 130)
                         return sessions[0]
                     time.sleep(.05)
                 self.fail("Did not observe the first accepted response")
@@ -608,6 +611,16 @@ class BakeOffTests(unittest.TestCase):
         self.assertFalse(any(Path(c["cwd"]).exists() for c in calls + self.calls("judge")))
         self.assertEqual(list(self.project.iterdir()), [])
         self.assertEqual(self.cli("resume")["sessions"], [])
+
+    def test_ctrl_c_checkpoints_a_judge_that_finishes_after_the_signal(self):
+        self.install()
+        run = self.interrupt("judge", graceful=True)
+        self.assertFalse(list(self.root.rglob("results.json")))
+        done = self.cli("resume", "--session", run["session"])
+        result = json.loads(Path(done["json"]).read_text())
+        self.assertEqual(len(result["ballots"]), 2)
+        self.assertEqual(len(self.calls("judge")), 2)
+        self.assertEqual(len(result["attempts"]), 4)
 
     def test_killed_vote_resumes_only_the_unfinished_judge_in_the_same_order(self):
         self.install()
@@ -695,9 +708,13 @@ class BakeOffTests(unittest.TestCase):
         self.install()
         state = self.root / "state"
         state.mkdir()
-        (state / "bake-off").symlink_to(self.project, target_is_directory=True)
         self.env["XDG_STATE_HOME"] = str(state)
-        self.assertIn("outside", self.start(expected=2)["error"])
+        for name in ("bake-off", "bake-off-work"):
+            redirect = state / name
+            redirect.symlink_to(self.project, target_is_directory=True)
+            self.assertIn("outside", self.start(expected=2)["error"])
+            redirect.unlink()
+            self.assertEqual(self.cli("resume")["sessions"], [])
         self.assertFalse((self.log / "called").exists())
         self.assertEqual(list(self.project.iterdir()), [])
 
