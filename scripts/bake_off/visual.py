@@ -47,14 +47,6 @@ def check(source):
     return dict(errors=sorted(parser.errors), warnings=[])
 
 
-def browser():
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        raise ValueError("UI runs require Python Playwright and Chromium.") from None
-    return sync_playwright()
-
-
 def settings(brief):
     width, height = brief["viewport"]
     return dict(viewport=dict(width=width, height=height), color_scheme=brief["appearance"],
@@ -64,7 +56,8 @@ def settings(brief):
 
 def environment(brief):
     try:
-        with browser() as engine:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as engine:
             chromium = engine.chromium.launch()
             result = dict(chromium=chromium.version, **settings(brief))
             chromium.close()
@@ -81,7 +74,8 @@ def capture(source, brief):
     if not source.strip():
         return feedback, None
     try:
-        with browser() as engine:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as engine:
             chromium = engine.chromium.launch()
             page = chromium.new_page(**settings(brief))
             page.set_default_timeout(10000)
