@@ -205,7 +205,7 @@ class BakeOffTests(unittest.TestCase):
         self.assertIn("exact", error)
         self.assertFalse((self.log / "called").exists())
         models = [opus, "claude:claude-opus-5-5", "claude:sonnet"]
-        self.assertEqual(self.start(models=models)["roster"], models)
+        self.assertEqual(list(self.start(models=models)["authors"].values()), models)
 
     def test_hidden_text_only_model_cannot_enter_ui_even_by_explicit_selection(self):
         self.install()
@@ -317,6 +317,34 @@ class BakeOffTests(unittest.TestCase):
                 self.assertEqual(call["requested_model"], "second")
                 self.assertEqual(call["resolved_models"], ["resolved-second"])
 
+    def test_three_models_make_six_fresh_calls_with_balanced_anonymous_evidence(self):
+        self.install()
+        self.env["EXPECT_CONCURRENT"] = "3"
+        done = self.start(models=("codex:first", "claude:second", "codex:third"))
+        self.assertEqual(done["stage"], "complete")
+        generators, judges = self.calls("generate"), self.calls("judge")
+        for phase in (generators, judges):
+            self.assertCountEqual([call["model"] for call in phase], ["first", "second", "third"])
+        self.assertEqual(len({call["cwd"] for call in generators + judges}), 6)
+        for judge in judges:
+            self.assertIn("borrow", judge["prompt"]["instructions"])
+            schema = judge["schema"]["properties"]
+            self.assertCountEqual(schema["nominations"]["required"], ["Cost", "Resilience"])
+            self.assertCountEqual(schema["reviews"]["required"], ["1", "2", "3"])
+        result = json.loads(Path(done["json"]).read_text())
+        self.assertEqual(result["points"], dict(E1=3, E2=3, E3=3))
+        self.assertEqual(result["criteria"]["Cost"], {
+            "counts": dict(E1=1, E2=1, E3=1), "leaders": ["E1", "E2", "E3"], "unanimous": False})
+        self.assertEqual(result["criteria"]["Resilience"], {
+            "counts": dict(E1=3, E2=0, E3=0), "leaders": ["E1"], "unanimous": True})
+        for ballot in result["ballots"]:
+            self.assertEqual(ballot["reviews"]["E1"]["borrow"], "Use transactions.")
+            self.assertEqual(ballot["reviews"]["E2"]["borrow"], "None")
+        for position in range(3):
+            proposals = [list(judge["prompt"]["evidence"].values())[position] for judge in judges]
+            self.assertCountEqual([text.splitlines()[1] for text in proposals],
+                                  ["Use SQLite.", "Use Files.", "Use Log."])
+
     def test_both_judges_prefer_sqlite_including_its_author(self):
         self.install()
         self.env["PREFER_SQLITE"] = "1"
@@ -349,6 +377,15 @@ class BakeOffTests(unittest.TestCase):
         self.assertEqual(len(self.calls("judge")), 2)
         for field in ("authors", "points", "winners", "ballots", "json", "entries"):
             self.assertNotIn(field, stopped)
+        self.assertNotIn("private vote", json.dumps(stopped))
+        self.assertEqual(list(self.root.rglob("results.json")), [])
+
+    def test_duplicate_json_nominations_withhold_all_results(self):
+        self.install()
+        self.env["DUPLICATE_NOMINATION"] = "1"
+        stopped = self.start(expected=2)
+        self.assertEqual(stopped["stage"], "judge")
+        self.assertCountEqual(stopped["failures"], ["E1", "E2"])
         self.assertNotIn("private vote", json.dumps(stopped))
         self.assertEqual(list(self.root.rglob("results.json")), [])
 

@@ -53,13 +53,19 @@ python3 "$runner" start --brief "$brief" --approve "$digest" --model "$first" --
 
 The command rechecks the approved package and eligibility. On exit 2, resolve the reported issue and reconfirm any changed selection or spending before trying again.
 
-## Two-model written runs
+## Written runs
 
-`start` launches two parallel generations (15 minutes each) followed by two parallel judgments (10 minutes each). A written entry must fill each approved Markdown heading in order. Each judge sees anonymous copies in its own label order, via the prompt only. Keep the original files and private mappings out of any follow-up prompts.
+`start` launches one generation per model in parallel (15 minutes each). A written entry must fill each approved Markdown heading in order. After all entries freeze, one fresh judge per model votes in parallel (10 minutes each). Three models use six calls.
+
+The launcher shuffles the entries once and rotates them so each appears once in every position. Each judge sees anonymous copies via the prompt only. Labels are local to that judge. The launcher saves the private order and mappings before dispatch. Keep the original files and private mappings out of any follow-up prompts.
 
 The launcher uses fresh temporary directories, strips session markers and requests read-only Codex execution with shell, integrations, memory and web search disabled. Claude Code runs with safe and restricted modes, empty tools and MCP configuration, and session persistence off. A separate directory cannot guarantee read isolation. Provider enforcement, managed settings and retention may vary. Share only safe material. Writing style or indirect references can still suggest authorship.
 
-Sessions stay in `$XDG_STATE_HOME/bake-off` (default `~/.local/state/bake-off`) by project and ID. Keep this location and the temporary directory outside the project. On completion, `json` points to the full result. Resolve original submission paths relative to that file. Each ballot records the judge's local label mapping alongside its ranking and critiques translated to entry IDs. To reproduce the result, total one point for the first entry in each ranking. All highest totals win.
+Sessions stay in `$XDG_STATE_HOME/bake-off` (default `~/.local/state/bake-off`) by project and ID. Keep this location and the temporary directory outside the project. On completion, `json` points to the full result. Resolve original submission paths relative to that file.
+
+Each ballot records the judge's local label mapping alongside its ranking, reviews and nominations translated to stable entry IDs. Each review includes a critique per criterion and an idea to borrow or an explicit absence of distinctive ideas. Each criterion requires one nomination and reason.
+
+To reproduce `points`, award N minus rank for each of N entries on every ballot, starting at rank 1. For example, ABC, BCA and ABC give A and B 4 points each and C 1. A and B win jointly. Compare `first_choices` to see how judges split. The separate `criteria` counts show leaders and unanimity for each criterion.
 
 ### Separate live smoke scenario
 

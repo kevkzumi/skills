@@ -82,7 +82,7 @@ def validate_proposal(text, sections):
 
 def accept(directory, state, key, task, answer, identity):
     if state["stage"] == "judge":
-        voting.validate(answer, task["labels"])
+        voting.validate(answer, task["labels"], state["brief"]["criteria"])
         task["ballot"] = answer
         return
     if (not isinstance(answer, dict) or set(answer) != {"submission"}
@@ -146,8 +146,8 @@ def start(package):
         return dict(session=directory.name, stage=state["stage"], failures=failures)
     state["stage"] = "complete"
     save(directory, state)
-    result = dict(voting.tally(authors, slots), authors=authors, entries=entries, brief=state["brief"],
-                  attempts=state["attempts"], session=state["session"])
+    result = dict(voting.tally(authors, slots, state["brief"]["criteria"]), authors=authors,
+                  entries=entries, brief=state["brief"], attempts=state["attempts"], session=state["session"])
     path = directory / "results.json"
     path.write_text(json.dumps(result, indent=2))
     return dict(stage="complete", session=state["session"], winners=result["winners"], authors=authors,

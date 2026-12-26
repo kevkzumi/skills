@@ -47,7 +47,7 @@ def identity(tool, model, resolved=()):
                 resolved_models=list(resolved), model_identity="verified" if resolved else "unknown")
 
 
-def parse(tool, stdout, directory, name, model):
+def parse(tool, stdout, directory, name, model, *, object_pairs_hook=None):
     if tool == "codex":
         events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
         if not events or not all(isinstance(event, dict) for event in events):
@@ -57,10 +57,11 @@ def parse(tool, stdout, directory, name, model):
             raise ValueError("Codex did not return a successful completed turn.")
         message = (directory / (name + "-last-message.json")).read_text()
         # Codex JSON events do not expose a verified resolved model identity.
-        return json.loads(message), dict(identity(tool, model), usage=turns[-1].get("usage"))
+        answer = json.loads(message, object_pairs_hook=object_pairs_hook)
+        return answer, dict(identity(tool, model), usage=turns[-1].get("usage"))
     if tool != "claude":
         raise ValueError("Unsupported provider.")
-    envelope = json.loads(stdout)
+    envelope = json.loads(stdout, object_pairs_hook=object_pairs_hook)
     if (not isinstance(envelope, dict) or envelope.get("type") != "result"
             or envelope.get("subtype") != "success" or envelope.get("is_error") is not False):
         raise ValueError("Reviewer did not return a successful result envelope.")

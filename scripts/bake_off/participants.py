@@ -22,8 +22,13 @@ def request(state, stage, task):
         prompt["instructions"] = state["judge_instructions"]
         prompt["evidence"] = {label: state["entries"][key]["proposal"] for label, key in labels.items()}
         choice = dict(TEXT_SCHEMA, enum=list(labels))
-        reviews = object_schema(dict.fromkeys(labels, TEXT_SCHEMA))
-        return prompt, object_schema(dict(ranking=dict(type="array", items=choice), reviews=reviews))
+        criteria = state["brief"]["criteria"]
+        critiques = object_schema(dict.fromkeys(criteria, TEXT_SCHEMA))
+        review = object_schema(dict(critique=critiques, borrow=TEXT_SCHEMA))
+        nomination = object_schema(dict(choice=choice, reason=TEXT_SCHEMA))
+        return prompt, object_schema(dict(ranking=dict(type="array", items=choice),
+                                          reviews=object_schema(dict.fromkeys(labels, review)),
+                                          nominations=object_schema(dict.fromkeys(criteria, nomination))))
     prompt["instructions"] = state["instructions"]
     return prompt, object_schema(dict(submission=TEXT_SCHEMA))
 
@@ -41,6 +46,14 @@ def flags(tool):
             "--permission-mode", "dontAsk"]
 
 
+def unique_fields(pairs):
+    # A repeated criterion or choice would otherwise silently overwrite a vote.
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate JSON field.")
+    return obj
+
+
 def call(tool, name, stage, prompt, schema):
     env = {key: value for key, value in os.environ.items()
            if key not in ("CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "PWD", "OLDPWD")}
@@ -50,4 +63,5 @@ def call(tool, name, stage, prompt, schema):
         status, out, err = provider_cli.run(command, directory, json.dumps(prompt), TIMEOUT[stage], env=env)
         if status != 0:
             raise ValueError("Timeout." if status is None else "Provider failure.")
-        return provider_cli.parse(tool, out, directory, "response", name)
+        return provider_cli.parse(tool, out, directory, "response", name,
+                                  object_pairs_hook=unique_fields if stage == "judge" else None)

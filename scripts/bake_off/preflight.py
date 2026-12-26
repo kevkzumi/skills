@@ -57,9 +57,10 @@ def prepare(path, approval):
     package = dict(brief=brief, instructions=instructions)
     if brief["mode"] == "written":
         package["judge_instructions"] = RULES + (
-            "Compare all local labels including any work of your own. Rank each exactly once, "
-            "best first. Return JSON with a ranking and a critique of each label against the criteria "
-            "in reviews.")
+            "Return a JSON ballot. Rank every local label exactly once in ranking, best first, "
+            "including any work of your own. In reviews, critique each entry against every criterion "
+            "and give one concrete idea to borrow per entry or explicitly say none. "
+            "In nominations, choose one label per criterion and explain why.")
     digest = hashlib.sha256(json.dumps(package, allow_nan=False).encode()).hexdigest()
     if approval is not None and digest != approval:
         raise ValueError("The brief requires new approval.")
