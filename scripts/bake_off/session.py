@@ -23,8 +23,8 @@ def storage_root():
     return Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state"))
 
 
-def saved_sessions(base, session="*"):
-    paths = (p for p in base.glob(f"{session}/state.json")
+def saved_sessions(base, pattern="*"):
+    paths = (p for p in base.glob(f"{pattern}/state.json")
              if not (p.is_symlink() or p.parent.is_symlink() or p.parent.parent.is_symlink()))
     for path in sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True):
         yield path.parent, json.loads(path.read_text())
@@ -45,7 +45,7 @@ def browse(args):
     directory, summary = matches.popitem()
     if summary["stage"] == "complete":
         result = json.loads((directory / "results.json").read_text())
-        return dict(summary, **published(directory, result))
+        return dict(summary, **completion_summary(directory, result))
     if summary["stage"] == "cancelled":
         return summary
     return dict(summary, message="Use /bake-off resume from the original project root to continue.")
@@ -66,7 +66,6 @@ def save(directory, state, name="state", *, indent=None):
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(state, indent=indent))
     temp.replace(path)
-    return path
 
 
 def anonymize(source, identity):
@@ -267,15 +266,15 @@ def advance(directory, state, work):
                   changes=state.get("changes", []))
     save(directory, result, "results", indent=2)
     html, markdown = reports.render(result)
-    done = published(directory, result)
-    Path(done["html"]).write_text(html, encoding="utf-8")
-    Path(done["markdown"]).write_text(markdown, encoding="utf-8")
+    summary = completion_summary(directory, result)
+    Path(summary["html"]).write_text(html, encoding="utf-8")
+    Path(summary["markdown"]).write_text(markdown, encoding="utf-8")
     state["stage"] = "complete"
     save(directory, state)
-    return done
+    return summary
 
 
-def published(directory, result):
+def completion_summary(directory, result):
     entries = {key: {field: str(directory / entry[field]) for field in ("source", "screenshot") if field in entry}
                for key, entry in result["entries"].items()}
     return dict(stage="complete", session=result["session"], winners=result["winners"], authors=result["authors"],

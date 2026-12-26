@@ -797,6 +797,7 @@ class BakeOffTests(unittest.TestCase):
                              (Path(completed["json"]).parent / entry["source"]).read_text())
         self.assertFalse((self.root / "probe").exists())
 
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright Chromium")
     def test_show_reopens_the_only_ui_result_without_rewriting_or_rendering_anything(self):
         self.install()
         self.hosts()
