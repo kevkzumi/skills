@@ -10,32 +10,32 @@ def schedule(authors):
 
 
 def validate(ballot, labels, criteria):
-    def check(condition):
+    def require(condition):
         if not condition:
             raise ValueError("Invalid or incomplete ballot.")
 
-    def keys(obj, expected):
-        check(isinstance(obj, dict) and set(obj) == set(expected))
+    def require_keys(obj, expected):
+        require(isinstance(obj, dict) and set(obj) == set(expected))
 
-    def text(value):
-        check(isinstance(value, str) and value.strip())
+    def require_text(value):
+        require(isinstance(value, str) and value.strip())
 
-    keys(ballot, ["ranking", "reviews", "nominations"])
+    require_keys(ballot, ["ranking", "reviews", "nominations"])
     ranking = ballot["ranking"]
-    check(isinstance(ranking, list) and len(ranking) == len(labels)
-          and all(label in ranking for label in labels))
-    keys(ballot["reviews"], labels)
+    require(isinstance(ranking, list) and len(ranking) == len(labels)
+            and all(label in ranking for label in labels))
+    require_keys(ballot["reviews"], labels)
     for review in ballot["reviews"].values():
-        keys(review, ["critique", "borrow"])
-        text(review["borrow"])
-        keys(review["critique"], criteria)
+        require_keys(review, ["critique", "borrow"])
+        require_text(review["borrow"])
+        require_keys(review["critique"], criteria)
         for critique in review["critique"].values():
-            text(critique)
-    keys(ballot["nominations"], criteria)
+            require_text(critique)
+    require_keys(ballot["nominations"], criteria)
     for nomination in ballot["nominations"].values():
-        keys(nomination, ["choice", "reason"])
-        check(isinstance(nomination["choice"], str) and nomination["choice"] in labels)
-        text(nomination["reason"])
+        require_keys(nomination, ["choice", "reason"])
+        require(isinstance(nomination["choice"], str) and nomination["choice"] in labels)
+        require_text(nomination["reason"])
 
 
 def leaders(scores):
