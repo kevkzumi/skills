@@ -5,7 +5,7 @@ import signal
 import subprocess
 
 
-def command(tool, flags, directory, schema, name, model=None):
+def command(tool, flags, directory, schema, name, model):
     if tool == "codex":
         path = directory / (name + "-schema.json")
         path.write_text(json.dumps(schema))
@@ -22,9 +22,9 @@ def command(tool, flags, directory, schema, name, model=None):
     return command
 
 
-def run(command, directory, payload, timeout, env=None):
+def run(command, directory, payload, timeout):
     process = subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, text=True, start_new_session=True, env=env)
+                               stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         stdout, stderr = process.communicate(payload, timeout=timeout)
         return process.returncode, stdout, stderr
