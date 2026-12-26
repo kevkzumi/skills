@@ -117,11 +117,9 @@ Each attempt has the original stage timeout. A timeout or other transient failur
 
 ### Judge recovery
 
-At `judge`, a timeout or transient failure gets one automatic retry with the same ten-minute limit. Rate limits, billing problems and invalid ballots go directly to replacement. Check `failed_models` and `failures` and review current eligibility and billing without calling a judge.
+At `judge`, a timeout or transient failure gets one automatic retry with the same ten-minute limit. Rate limits, billing problems and invalid ballots go directly to replacement. Check `failed_models` and `failures`. Review eligibility and billing with the [contestant recovery preflight command](#contestant-recovery).
 
-```sh
-python3 "$runner" resume --session "$id" --preflight
-```
+If an interrupted judge is unavailable, use its slot from `outstanding_judges` to request a replacement. Choose a model outside the contestant roster and all previous judge selections.
 
 If no eligible replacement is available, leave the run paused with `resume --session "$id" --pause`. Once the user chooses a new model for each failed slot and authorizes spending, repeat `--replace` once per failure in a single command.
 

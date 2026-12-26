@@ -263,7 +263,9 @@ def authorize(brief, models, spend, *, outstanding_judges=None):
     for model in models if outstanding_judges is None else outstanding_judges:
         tool, name = model.split(":")
         check_model(tool, name, report["providers"][tool])
-    if brief["mode"] == "ui" and outstanding_judges is None:
+    if outstanding_judges is not None:
+        return report
+    if brief["mode"] == "ui":
         report["renderer"] = visual.environment(brief)
     return dict(report, roster=models,
                 calls={phase: n * len(models) for phase, n in report["calls_per_model"].items()})

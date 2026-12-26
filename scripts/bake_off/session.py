@@ -290,6 +290,7 @@ def status(state):
     return dict(session=state["session"], stage=state["stage"], objective=state["brief"]["objective"],
                 models=state["roster"], completed=completed, remaining=remaining,
                 pending_validation=pending, next=operation, failures=failures,
+                outstanding_judges={key: s["judge"] for key, s in slots.items() if needs_call("judge", s)},
                 failed_models={key: participants.model_for((slots or entries)[key]) for key in failures})
 
 
@@ -304,10 +305,14 @@ def recover(state, tasks, failures, *, retry, replace, drop_failed):
             changes.append(dict(action="drop", slot=key, model=tasks.pop(key)["model"]))
         return
     choices = retry + [key for key, model in replace]
+    if state["stage"] == "judge" and replace:
+        # An interrupted judge may be unavailable before it can report a failure.
+        interrupted = [key for key, task in tasks.items() if key in choices and needs_call("judge", task)]
+        failures = failures + interrupted
+        substitutes = [c["after"] for c in changes if c.get("stage") == "judge" and c["action"] == "replace"]
+        preflight.distinct_choices(state["roster"] + substitutes + [model for _, model in replace])
     if sorted(choices) != sorted(failures):
         raise ValueError("Choose once for each failed participant.")
-    if state["stage"] == "judge" and replace:
-        preflight.distinct_choices(state["roster"] + [model for _, model in replace])
     for key in retry:
         del tasks[key]["error"]
         changes.append(dict(action="retry", slot=key))
@@ -319,7 +324,8 @@ def recover(state, tasks, failures, *, retry, replace, drop_failed):
         if state["stage"] == "judge":
             change["stage"] = "judge"
             tasks[key]["judge"] = model
-            del tasks[key]["error"]
+            tasks[key].pop("error", None)
+            tasks[key].pop("retrying", None)
         else:
             tasks[key] = dict(model=model)
             state["stage"] = "generate"

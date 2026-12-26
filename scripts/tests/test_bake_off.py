@@ -884,6 +884,37 @@ class BakeOffTests(unittest.TestCase):
                                                "before": "claude:second", "after": "agy:third"}])
         self.assertNotIn("rejected secret", json.dumps(result))
 
+    def test_interrupted_judge_can_be_replaced_when_unavailable_on_resume(self):
+        self.install("agy")
+        run = self.interrupt("judge")
+        (self.root / "claude").unlink()
+        resume = ["resume", "--session", run["session"], "--authorize-spend"]
+        self.assertIn("Ineligible", self.cli(*resume, expected=2)["error"])
+        self.assertEqual(self.cli("resume")["sessions"][0]["outstanding_judges"], {"E2": "claude:second"})
+        done = self.cli(*resume, "--replace", "E2", "agy:third")
+        result = json.loads(Path(done["json"]).read_text())
+        self.assertEqual([b["judge"] for b in result["ballots"]], ["codex:first", "agy:third"])
+        judges = self.calls("judge")
+        self.assertCountEqual([c["model"] for c in judges], ["first", "second", "third"])
+        prompts = {c["model"]: c["prompt"] for c in judges}
+        self.assertEqual(prompts["second"], prompts["third"])
+
+    def test_repeated_judge_replacements_preserve_contestants_and_exclude_prior_judges(self):
+        self.install("agy")
+        for model in ("second", "third", "fourth"):
+            (self.log / ("fault-judge-" + model)).write_text("{}")
+        blocked = self.start(expected=2)
+        replace = ["resume", "--session", blocked["session"], "--authorize-spend", "--replace", "E2"]
+        for choice in ("agy:third", "codex:fourth"):
+            paused = self.cli(*replace, choice, expected=2)
+            self.assertEqual(paused["models"], ["codex:first", "claude:second"])
+            self.assertEqual(paused["failed_models"], {"E2": choice})
+        for prior in ("claude:second", "codex:THIRD", "codex:fourth"):
+            self.assertIn("distinct", self.cli(*replace, prior, expected=2)["error"])
+        self.assertEqual(self.cli(*replace, "claude:fifth")["stage"], "complete")
+        self.assertCountEqual([c["model"] for c in self.calls("judge")],
+                              ["first", "second", "third", "fourth", "fifth"])
+
     def test_judge_failure_pauses_until_an_eligible_new_model_and_spend_are_confirmed(self):
         self.install()
         (self.log / "error-judge-second").write_text("rate limited")
