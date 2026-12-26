@@ -14,7 +14,7 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bake_off import participants
+from bake_off import participants, reports
 
 
 SKILL = Path(__file__).resolve().parents[2] / "skills/in-progress/bake-off"
@@ -316,12 +316,22 @@ class BakeOffTests(unittest.TestCase):
         done = self.start(models=models)
         self.assertEqual(done["stage"], "complete")
         path = Path(done["json"])
-        result = json.loads(path.read_text())
+        result, html, markdown = self.reports(done)
+        for report in (html, markdown):
+            self.assertIn("Joint winners", report)
+            self.assertIn("3 points", report)
+            self.assertIn("Density", report)
+            self.assertIn("private vote", report)
+            self.assertNotIn("private source", report)
         self.assertEqual(list(result["authors"].values()), models)
         self.assertEqual(result["points"], dict(E1=3, E2=3, E3=3))
         self.assertEqual(len(result["ballots"]), 3)
         hashes = {}
         for key, entry in result["entries"].items():
+            self.assertIn(f'src="{entry["screenshot"]}"', html)
+            for file in (entry["screenshot"], entry["source"]):
+                self.assertIn(f'href="{file}"', html)
+                self.assertIn(f']({file})', markdown)
             source = (path.parent / entry["source"]).read_text()
             self.assertIn("private source " + entry["model"].split(":")[1], source)
             self.assertIn(self.plan["context"].split()[-1], source)
@@ -491,6 +501,12 @@ class BakeOffTests(unittest.TestCase):
                 self.assertEqual(call["requested_model"], "second")
                 self.assertEqual(call["resolved_models"], ["resolved-second"])
 
+    def reports(self, done):
+        result = json.loads(Path(done["json"]).read_text())
+        html, markdown = (Path(done[key]).read_text() for key in ("html", "markdown"))
+        self.assertEqual(reports.render(result), (html, markdown))
+        return result, html, markdown
+
     def test_three_models_make_six_fresh_calls_with_balanced_anonymous_evidence(self):
         self.install()
         self.env["EXPECT_CONCURRENT"] = "3"
@@ -505,7 +521,19 @@ class BakeOffTests(unittest.TestCase):
             schema = judge["schema"]["properties"]
             self.assertCountEqual(schema["nominations"]["required"], ["Cost", "Resilience"])
             self.assertCountEqual(schema["reviews"]["required"], ["1", "2", "3"])
-        result = json.loads(Path(done["json"]).read_text())
+        result, html, markdown = self.reports(done)
+        for report in (html, markdown):
+            for text in ("Joint winners", "E1, E2, E3", "3 points", "1 first choice", "codex:first",
+                         "Use SQLite.", "Use Files.", "Use Log.", "Cost", "Split vote", "E2 received 1",
+                         "Resilience", "Unanimous", "E1 received 3", "Supports offline edits.", "private vote",
+                         "Use transactions.", "resolved-second", "unknown", "input_tokens", "54"):
+                self.assertIn(text, report)
+            for ballot in result["ballots"]:
+                self.assertIn(" → ".join(ballot["ranking"]), report)
+                self.assertIn(f'Self rank {ballot["self_rank"]}', report)
+                self.assertIn(f'Judge {ballot["judge"]}', report)
+            for attempt in result["attempts"]:
+                self.assertIn(f'{attempt["seconds"]} s', report)
         self.assertEqual(result["points"], dict(E1=3, E2=3, E3=3))
         self.assertEqual(result["criteria"]["Cost"], {
             "counts": dict(E1=1, E2=1, E3=1), "leaders": ["E1", "E2", "E3"], "unanimous": False})
@@ -518,6 +546,27 @@ class BakeOffTests(unittest.TestCase):
             proposals = [list(judge["prompt"]["evidence"].values())[position] for judge in judges]
             self.assertCountEqual([text.splitlines()[1] for text in proposals],
                                   ["Use SQLite.", "Use Files.", "Use Log."])
+
+    def test_reports_display_participant_markup_as_literal_text(self):
+        self.install()
+        markup = '</p><script>alert(1)</script><img src="https://invalid.test/track">'
+        link = "![remote](https://invalid.test/image)"
+        proposal = (f"## Approach\n{markup}\n~~~\n## Example\n~~~\n\n{link}\n"
+                    "## Conflict resolution\nMerge.\n## Tradeoffs\nDisk.")
+        (self.log / "fault-generate-first").write_text(json.dumps(dict(submission=proposal)))
+        review = dict(critique={"Cost": markup, "Resilience": "Low"}, borrow=link)
+        ballot = dict(ranking=["1", "2"], reviews={"1": review, "2": review},
+                      nominations={name: dict(choice="1", reason="Example \ud800") for name in self.plan["criteria"]})
+        (self.log / "fault-judge-second").write_text(json.dumps(ballot))
+        result, html, markdown = self.reports(self.start())
+        self.assertIn(markup, result["entries"]["E1"]["proposal"])
+        for report in (html, markdown):
+            self.assertNotIn("<script>", report)
+            self.assertNotIn("<img", report)
+            self.assertIn("&lt;script&gt;alert(1)", report)
+            self.assertIn("## Example", report)
+        self.assertGreaterEqual(markdown.count("\n    " + link), 3)
+        self.assertNotIn('href="https:', html)
 
     def test_both_judges_prefer_sqlite_including_its_author(self):
         self.install()
@@ -766,6 +815,10 @@ class BakeOffTests(unittest.TestCase):
         self.assertTrue(all(c["prompt"] == calls[0]["prompt"] for c in calls))
         self.assertEqual(len(self.calls("judge")), 2)
         self.assertEqual(len(result["attempts"]), 5)
+        for report in self.reports(done)[1:]:
+            self.assertIn("Duration unknown", report)
+            self.assertIn("Usage unavailable", report)
+            self.assertIn("interrupted", report)
         self.assertEqual([a["slot"] for a in result["attempts"] if a.get("error") == "interrupted"], ["E2"])
         self.assertFalse(any(Path(c["cwd"]).exists() for c in calls + self.calls("judge")))
         self.assertEqual(list(self.project.iterdir()), [])
@@ -883,6 +936,11 @@ class BakeOffTests(unittest.TestCase):
         self.assertEqual(result["changes"], [{"action": "replace", "stage": "judge", "slot": "E2",
                                                "before": "claude:second", "after": "agy:third"}])
         self.assertNotIn("rejected secret", json.dumps(result))
+        for report in self.reports(done)[1:]:
+            self.assertIn("Judge E2 · claude:second → agy:third", report)
+            self.assertIn("Judge agy:third", report)
+            self.assertIn("Self rank N/A", report)
+            self.assertNotIn("rejected secret", report)
 
     def test_interrupted_judge_can_be_replaced_when_unavailable_on_resume(self):
         self.install("agy")
@@ -973,10 +1031,11 @@ class BakeOffTests(unittest.TestCase):
         self.assertEqual(stopped["stage"], "judge")
         self.assertEqual(list(stopped["failures"]), ["E2"])
         self.assertEqual(len(self.calls("judge")), 2)
-        for field in ("authors", "points", "winners", "ballots", "json", "entries"):
+        for field in ("authors", "points", "winners", "ballots", "json", "html", "markdown", "entries"):
             self.assertNotIn(field, stopped)
         self.assertNotIn("private vote", json.dumps(stopped))
-        self.assertEqual(list(self.root.rglob("results.json")), [])
+        for name in ("results.json", "report.html", "report.md"):
+            self.assertEqual(list(self.root.rglob(name)), [])
 
     def test_duplicate_json_nominations_withhold_all_results(self):
         self.install()

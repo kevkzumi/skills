@@ -16,7 +16,7 @@ import uuid
 
 import provider_cli
 
-from . import participants, preflight, visual, voting
+from . import participants, preflight, reports, visual, voting
 
 
 def roots():
@@ -54,37 +54,6 @@ def anonymize(source, identity):
     return re.sub(byline, "", header + separator + body, flags=re.I | re.M).strip()
 
 
-def validate_proposal(text, sections):
-    if not text.startswith("## "):
-        raise ValueError("Expected the approved Markdown headings.")
-    headings = []
-    fence = None
-    filled = False
-    for line in text.splitlines():
-        if fence:
-            if fence.fullmatch(line):
-                fence = None
-            continue
-        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
-        if marker:
-            token = marker[1]
-            fence = re.compile(r" {0,3}" + token + token[0] + r"*[ \t]*")
-        if re.match(r"^ {0,3}#[ \t]+", line):
-            raise ValueError("Unexpected proposal title.")
-        heading = re.match(r"^ {0,3}##[ \t]+(.*)", line)
-        if heading:
-            if headings and not filled:
-                raise ValueError("Empty proposal section.")
-            headings.append(heading[1].strip())
-            filled = False
-        elif line.strip():
-            filled = True
-    if headings != sections:
-        raise ValueError("Expected the approved Markdown headings.")
-    if not filled:
-        raise ValueError("Empty proposal section.")
-
-
 def accept(directory, state, key, task, answer, identity):
     if state["stage"] == "judge":
         voting.validate(answer, task["labels"], state["brief"]["criteria"])
@@ -114,7 +83,7 @@ def accept(directory, state, key, task, answer, identity):
     if not isinstance(source, str) or len(answer) != 1:
         raise ValueError("Missing submission.")
     proposal = anonymize(source, identity)
-    validate_proposal(proposal, state["brief"]["sections"])
+    participants.proposal_sections(proposal, state["brief"]["sections"])
     task["proposal"] = proposal
     task["source"] = key + ".md"
     (directory / task["source"]).write_text(source, encoding="utf-8")
@@ -265,10 +234,14 @@ def advance(directory, state, work):
                   entries=entries, brief=state["brief"], attempts=state["attempts"], session=state["session"],
                   changes=state.get("changes", []))
     path = save(directory, result, "results", indent=2)
+    html, markdown = reports.render(result)
+    page, document = directory / "report.html", directory / "report.md"
+    page.write_text(html, encoding="utf-8")
+    document.write_text(markdown, encoding="utf-8")
     state["stage"] = "complete"
     save(directory, state)
     return dict(stage="complete", session=state["session"], winners=result["winners"], authors=authors,
-                json=str(path))
+                json=str(path), html=str(page), markdown=str(document))
 
 
 def status(state):

@@ -30,6 +30,42 @@ def known_identity(identity):
     return r"[*_: \t`]*(?:" + "|".join(map(re.escape, names)) + r")\b"
 
 
+def proposal_sections(text, sections):
+    if not text.startswith("## "):
+        raise ValueError("Expected the approved Markdown headings.")
+    headings = []
+    fence = None
+    filled = False
+    lines = text.splitlines()
+    starts = []
+    for i, line in enumerate(lines):
+        if fence:
+            if fence.fullmatch(line):
+                fence = None
+            continue
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if marker:
+            token = marker[1]
+            fence = re.compile(r" {0,3}" + token + token[0] + r"*[ \t]*")
+        if re.match(r"^ {0,3}#[ \t]+", line):
+            raise ValueError("Unexpected proposal title.")
+        heading = re.match(r"^ {0,3}##[ \t]+(.*)", line)
+        if heading:
+            if headings and not filled:
+                raise ValueError("Empty proposal section.")
+            starts.append(i)
+            headings.append(heading[1].strip())
+            filled = False
+        elif line.strip():
+            filled = True
+    if headings != sections:
+        raise ValueError("Expected the approved Markdown headings.")
+    if not filled:
+        raise ValueError("Empty proposal section.")
+    return [(name, "\n".join(lines[start + 1:end]).strip("\n"))
+            for name, start, end in zip(headings, starts, starts[1:] + [len(lines)])]
+
+
 def object_schema(properties):
     return dict(type="object", properties=properties, required=list(properties), additionalProperties=False)
 

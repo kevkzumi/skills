@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'">
+<title>Bake-off</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; font: 16px/1.55 system-ui, sans-serif; color: #192b32; background: #f3f6f6; overflow-wrap: anywhere }
+main, nav { max-width: 96rem; margin: auto; padding: 0 clamp(1rem, 3vw, 3rem) }
+a { color: #005ea0; text-underline-offset: .2em }
+article a { display: inline; font-size: .93rem }
+img { display: block; width: 100%; margin: 1rem 0 .6rem; cursor: zoom-in }
+header { position: sticky; top: 0; background: #19353a }
+nav { display: flex; gap: 1.5rem; overflow-x: auto }
+nav a { padding: .9rem 0; color: white; white-space: nowrap; text-underline-offset: .35em }
+section { margin: 2rem auto; scroll-margin-top: 5rem }
+h1, h5 { font-size: .85rem; text-transform: uppercase; letter-spacing: .07em; color: #116859; margin: 1.6rem 0 .4rem }
+h2, h3, h4 { line-height: 1.25; margin: 0 0 .5rem }
+h4 { margin-top: 1.4rem }
+h5 { margin-top: 1rem }
+p { margin: .25rem 0; white-space: pre-wrap }
+.objective { font-size: clamp(1.5rem, 3vw, 2.4rem); line-height: 1.2; font-weight: 700 }
+.note { color: #51616e; margin-bottom: 1rem }
+.grid { display: flex; gap: 1rem; overflow-x: auto; margin-top: 1rem; padding-bottom: .5rem }
+article, details { border: 1px solid #cedbdc; border-radius: .65rem; background: white; padding: 1.15rem }
+article { flex: 1 0 min(90%, 18rem); min-width: 0 }
+.winner { box-shadow: inset 0 4px #117e6a }
+.score { color: #126251; font-weight: 650 }
+details { margin-top: .75rem }
+details article { background: #f5f8f8 }
+summary { cursor: pointer; font-weight: 650 }
+summary:hover, nav a:hover { text-decoration: underline; text-decoration-thickness: 2px }
+</style>
+<body>
+<header><nav>
+<a href="#entries">Entries</a>
+<a href="#criteria">Criteria</a>
+<a href="#ballots">Ballots</a>
+<a href="#record">Run record</a>
+</nav></header>
+<main>
