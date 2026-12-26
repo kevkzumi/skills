@@ -41,6 +41,12 @@ def flags(tool):
                 "exec", "--ignore-user-config", "--ignore-rules", "--no-read-memories",
                 "--no-subagents", "--web-search", "disabled", "--ephemeral", "--skip-git-repo-check",
                 "--sandbox", "read-only"]
+    if tool == "agy":
+        deny = [key + "(*)" for key in ("read_file", "write_file", "command", "unsandboxed",
+                                        "read_url", "execute_url", "download_url", "mcp")]
+        settings = dict(permissions=dict(deny=deny), toolPermission="strict", allowNonWorkspaceAccess=False)
+        return ["--no-server", "--mode", "plan", "--sandbox", "--disable-slash-commands",
+                "--settings", json.dumps(settings)]
     return ["--print", "--safe-mode", "--restricted", "--tools", "", "--strict-mcp-config",
             "--mcp-config", '{"mcpServers":{}}', "--disable-slash-commands", "--no-session-persistence",
             "--permission-mode", "dontAsk"]
@@ -60,8 +66,19 @@ def call(tool, name, stage, prompt, schema):
     with tempfile.TemporaryDirectory(prefix="bake-off-") as workspace:
         directory = Path(workspace)
         command = provider_cli.command(tool, flags(tool), directory, schema, "response", name)
-        status, out, err = provider_cli.run(command, directory, json.dumps(prompt), TIMEOUT[stage], env=env)
+        payload = json.dumps(prompt)
+        if tool == "agy":
+            payload = json.dumps(dict(event="user", message=dict(content=payload))) + "\n"
+        status, out, err = provider_cli.run(command, directory, payload, TIMEOUT[stage], env=env)
+        if status is None:
+            raise provider_cli.ProviderError("Timeout.")
+        if status != 0 and tool != "agy":
+            raise ValueError("Provider failure.")
+        answer, metadata = provider_cli.parse(tool, out, directory, "response", name,
+                                             object_pairs_hook=unique_fields if stage == "judge" else None)
+        # Headless Antigravity may soft-deny an action and still exit successfully.
+        if tool == "agy" and (metadata.get("tool_attempted") or "denied" in err.lower()):
+            raise provider_cli.ProviderError("Tool use denied.", metadata)
         if status != 0:
-            raise ValueError("Timeout." if status is None else "Provider failure.")
-        return provider_cli.parse(tool, out, directory, "response", name,
-                                  object_pairs_hook=unique_fields if stage == "judge" else None)
+            raise provider_cli.ProviderError("Provider failure.", metadata)
+        return answer, metadata

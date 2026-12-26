@@ -69,6 +69,7 @@ def prepare(path, approval):
 
 CLAUDE_ALIASES = ("opus", "sonnet", "haiku", "fable")
 CREDENTIALS = {
+    "agy": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
     "codex": ("OPENAI_API_KEY", "CODEX_API_KEY"),
     "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
                "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"),
@@ -94,6 +95,23 @@ def codex_models():
         return []
 
 
+def antigravity(result):
+    result.update(screenshots=dict(refine="unsupported", judge="unsupported"),
+                  limitation="Headless input accepts text only. The launcher requests denial of file access.",
+                  session="fresh process, embedded server, no resume, permission enforcement unverified")
+    settings = Path.home() / ".gemini/antigravity-cli/settings.json"
+    try:
+        config = json.loads(settings.read_text())
+        extra = config.get("useG1Credits")
+        if isinstance(extra, bool):
+            result["overages"] = "enabled" if extra else "disabled"
+        if config.get("modelProvider") == "gemini" or config.get("gcp"):
+            result.update(method="API key" if config.get("modelProvider") == "gemini" else "Google Cloud",
+                          billing="metered provider configured")
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def inspect(tool, mode, choices):
     present = bool(shutil.which(tool))
     result = dict(installed=present, eligible=False, authentication="unknown", method="unknown",
@@ -110,7 +128,7 @@ def inspect(tool, mode, choices):
     required = (*provider_cli.OUTPUT_FLAGS[tool], *flags, "--model")
     missing = [arg for arg in dict.fromkeys(required) if arg not in options]
     image = ("--image" in options if tool == "codex" else
-             "--input-format" in options and "--verbose" in options and "stream-json" in help_text)
+             tool == "claude" and "--input-format" in options and "--verbose" in options and "stream-json" in help_text)
     result.update(missing=missing, image_route="verified" if image else "unsupported")
     if tool == "codex":
         code, status = probe(tool, "login", "status")
@@ -131,6 +149,21 @@ def inspect(tool, mode, choices):
                     result.setdefault("unsupported_models", []).append(row["slug"])
             elif visible:
                 result["models"].append(row["slug"])
+    elif tool == "agy":
+        antigravity(result)
+        if "stream-json" not in help_text:
+            missing.append("stream-json")
+        code, models = probe(tool, "models")
+        if code == 0:
+            result["models"] = re.findall(r"^([A-Za-z0-9][A-Za-z0-9_./-]*)\t", models, re.M)
+            if result["models"]:
+                result["availability"] = "verified"
+        try:
+            code, usage = probe(tool, "usage", "--json")
+            if code == 0 and json.loads(usage).get("status") == "SUCCESS":
+                result.update(authentication="verified", usage="account quota available")
+        except (ValueError, AttributeError):
+            pass
     else:
         result["models"] = re.findall("'(" + "|".join(CLAUDE_ALIASES) + ")'", help_text)
         try:
@@ -150,6 +183,7 @@ def inspect(tool, mode, choices):
         except (ValueError, AttributeError):
             pass
     result["eligible"] = (not missing and result["authentication"] == "verified"
+                          and (tool != "agy" or result["availability"] == "verified")
                           and (mode == "written" or image))
     return result
 
@@ -177,9 +211,11 @@ def authorize(brief, models, spend):
     if not spend:
         raise ValueError("Billing or overages uncertain. Obtain explicit spend authorization.")
     report = inventory(brief, choices)
-    for name, tool in choices.items():
+    for model in models:
+        tool, name = model.split(":")
         info = report["providers"][tool]
-        if not info["eligible"] or name in (m.casefold() for m in info.get("unsupported_models", [])):
+        if (not info["eligible"] or (tool == "agy" and name not in info["models"])
+                or name.casefold() in (m.casefold() for m in info.get("unsupported_models", []))):
             raise ValueError("Ineligible selection. Check preflight for " + tool)
     return dict(report, roster=models,
                 calls={phase: n * len(models) for phase, n in report["calls_per_model"].items()})

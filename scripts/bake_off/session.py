@@ -32,7 +32,8 @@ def save(directory, state):
 def anonymize(source, identity):
     text = re.sub(r"\A---\s*\n.*?\n---\s*\n", "", source.strip(), flags=re.S)
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-    names = ("OpenAI", "Anthropic", "Claude", "Codex", "GPT", *preflight.CLAUDE_ALIASES,
+    names = ("OpenAI", "Anthropic", "Claude", "Codex", "GPT", "Google", "Gemini", "Antigravity", "agy",
+             *preflight.CLAUDE_ALIASES,
              identity["requested_model"], *identity["resolved_models"])
     start = r"^[ \t#>]*"
     prefix = start + r"(?:(?:[-+*]|\d+[.)])[ \t]+)?[*_]*"
@@ -117,6 +118,9 @@ def phase(directory, state, tasks):
             try:
                 answer, metadata = future.result()
                 attempt.update(metadata)
+            except provider_cli.ProviderError as error:
+                attempt.update(error.metadata)
+                task["error"] = attempt["error"] = str(error)
             except (ValueError, OSError):
                 task["error"] = attempt["error"] = "Provider failure."
             else:

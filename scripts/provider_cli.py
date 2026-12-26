@@ -7,6 +7,7 @@ import subprocess
 
 OUTPUT_FLAGS = {
     "codex": ("--json", "--output-schema", "--output-last-message"),
+    "agy": ("--input-format", "--output-format", "--json-schema"),
     "claude": ("--output-format", "--json-schema"),
 }
 
@@ -21,6 +22,10 @@ def command(tool, flags, directory, schema, name, model):
         if model is not None:
             command.extend(["-m", model])
         return command + ["-"]
+    if tool == "agy":
+        input_flag, format_flag, schema_flag = OUTPUT_FLAGS[tool]
+        return [tool, *flags, input_flag, "stream-json", format_flag, "stream-json",
+                schema_flag, json.dumps(schema), "--model", model]
     if tool != "claude":
         raise ValueError("Unsupported provider.")
     format_flag, schema_flag = OUTPUT_FLAGS[tool]
@@ -47,11 +52,41 @@ def identity(tool, model, resolved=()):
                 resolved_models=list(resolved), model_identity="verified" if resolved else "unknown")
 
 
+class ProviderError(ValueError):
+    """A safe diagnostic and optional usage, without raw provider output."""
+    def __init__(self, message, metadata=None):
+        super().__init__(message)
+        self.metadata = metadata or {}
+
+
+def antigravity(events, model):
+    result = events[-1].get("result")
+    if (events[-1].get("event") != "result" or not isinstance(result, dict)
+            or any(e.get("event") in ("result", "error") for e in events[:-1])):
+        raise ProviderError("Expected one Antigravity turn.")
+    init = events[0].get("init")
+    active = init.get("model") if isinstance(init, dict) else None
+    if active and active != model:
+        raise ProviderError("Antigravity reported a different model.")
+    metadata = dict(identity("agy", model, [active] if active else []), usage=result.get("usage"))
+    if result.get("status") != "SUCCESS" or result.get("error") or result.get("num_turns", 1) != 1:
+        raise ProviderError("Antigravity turn failed.", metadata)
+    for event in events:
+        step = event.get("step_update", {})
+        if not isinstance(step, dict):
+            raise ProviderError("Invalid Antigravity step.", metadata)
+        if step.get("step_type") == "tool" or "tool_info" in step or "subagent_info" in step:
+            metadata["tool_attempted"] = True
+    return result.get("structured_output"), metadata
+
+
 def parse(tool, stdout, directory, name, model, *, object_pairs_hook=None):
-    if tool == "codex":
-        events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    if tool in ("codex", "agy"):
+        events = [json.loads(line, object_pairs_hook=object_pairs_hook) for line in stdout.splitlines() if line.strip()]
         if not events or not all(isinstance(event, dict) for event in events):
             raise ValueError("Missing provider events.")
+        if tool == "agy":
+            return antigravity(events, model)
         turns = [event for event in events if event.get("type") == "turn.completed"]
         if not turns or any(event.get("type") in ("error", "turn.failed") for event in events):
             raise ValueError("Codex did not return a successful completed turn.")

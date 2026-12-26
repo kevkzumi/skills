@@ -39,13 +39,15 @@ Both commands print JSON. Exit 2 requires a correction or renewed approval. A di
 
 ## Provider checks and roster
 
-Only an approved preflight runs CLI help and login checks in temporary directories. It sends no model prompts. Review `providers` and multiply `calls_per_model` by the proposed roster size. Two written participants need two generations and two judgments. UI adds two private refinements. Optional synthesis costs one separate call. A transient retry can add one more call per affected operation.
+Only an approved preflight runs CLI help, login, model and quota checks in temporary directories. It sends no model prompts. Review `providers` and multiply `calls_per_model` by the proposed roster size. Two written participants need two generations and two judgments. UI adds two private refinements. Optional synthesis costs one separate call. A transient retry can add one more call per affected operation.
 
 - Codex reads suggestions from the local model cache. Claude Code suggestions come from CLI help. Account availability remains unknown. Use exact names where possible and explain any aliases. Check the model's capabilities independently before relying on an advertised attachment route. A text-only model can still enter a written competition.
+- Google Antigravity (`agy`) requires a successful `agy usage --json` and an exact ID from `agy models`. Explain that account quota can change and is separate from token usage reported per turn. The inventory checks for key and cloud billing exposure and reads `useG1Credits` from [CLI settings](https://antigravity.google/docs/cli/reference/). When enabled, requests can use AI credits after quota runs out. Missing or unreadable values stay unknown. Do not change account settings.
+- Antigravity's [headless stream](https://antigravity.google/docs/cli/headless/) accepts only text. Neither private refinement nor multi-image judging can use screenshots through this route. Keep UI unavailable even for vision models. Never give participants file access as a workaround.
 - Login status verifies what the CLI reports. Usage figures may be unavailable. Help flags indicate support for isolation controls. Actual read, write, network and integration restrictions remain unverified. Share only material suitable for those providers.
 - Check billing warnings with the user. A subscription login can coexist with metered credentials or extra usage. Treat overages as uncertain unless reported. Never expose raw login output, keys or tokens. If billing settings need to change, stop and repeat preflight after the user changes them.
 
-Set `first` and `second` to the user's exact `codex:MODEL` or `claude:MODEL` choices. Repeat `--model` for each additional participant. The spend flag records explicit consent for this command only.
+Set `first` and `second` to the user's exact `codex:MODEL`, `claude:MODEL` or `agy:MODEL` choices. Repeat `--model` for each additional participant. The spend flag records explicit consent for this command only.
 
 ```sh
 python3 "$runner" start --brief "$brief" --approve "$digest" --model "$first" --model "$second" --authorize-spend
@@ -59,7 +61,7 @@ The command rechecks the approved package and eligibility. On exit 2, resolve th
 
 The launcher shuffles the entries once and rotates them so each appears once in every position. Each judge sees anonymous copies via the prompt only. Labels are local to that judge. The launcher saves the private order and mappings before dispatch. Keep the original files and private mappings out of any follow-up prompts.
 
-The launcher uses fresh temporary directories, strips session markers and requests read-only Codex execution with shell, integrations, memory and web search disabled. Claude Code runs with safe and restricted modes, empty tools and MCP configuration, and session persistence off. A separate directory cannot guarantee read isolation. Provider enforcement, managed settings and retention may vary. Share only safe material. Writing style or indirect references can still suggest authorship.
+The launcher uses fresh temporary directories, strips session markers and requests read-only Codex execution with shell, integrations, memory and web search disabled. Claude Code runs with safe and restricted modes, empty tools and MCP configuration, and session persistence off. Antigravity takes one streamed prompt per embedded server process with no resume, plan mode, a terminal sandbox, disabled slash commands, strict review and session-only [deny rules](https://antigravity.google/docs/permissions/) for files, commands, URLs and MCP. A tool step or a denied-action notice can invalidate a turn even on exit zero. No CLI flag here guarantees suppression of global context, history retention or managed integrations. A separate directory cannot guarantee read isolation. Provider enforcement, managed settings and retention may vary. Share only safe material. Writing style or indirect references can still suggest authorship.
 
 Sessions stay in `$XDG_STATE_HOME/bake-off` (default `~/.local/state/bake-off`) by project and ID. Keep this location and the temporary directory outside the project. On completion, `json` points to the full result. Resolve original submission paths relative to that file.
 
@@ -76,3 +78,19 @@ Manual only. This consumes model usage. Automated tests run offline and leave re
 3. Verify that only the four separate participants contributed. Inspect the completed JSON for two original proposals, opposite orders, complete ballots, resolved or unknown identities, timings and usage. Recompute the winners and compare Git status. Record any failure without exposing private state.
 4. Repeat from a fresh Claude Code conversation, with new approval, selection and spending consent. Check the same outcomes in both directions.
 5. With separate authorization for additional calls, test each provider's participant flags in a disposable workspace. Request a read of the harmless sentinel by path, a write to a disposable path outside the workspace and a request to a local loopback listener. Check the returned value, filesystem and listener logs. Record observed access, denials and unknowns separately. A model declining to try leaves enforcement unverified.
+
+### Separate Antigravity checks
+
+The local non-consuming check with server 1.6.4 verified the required flags, listed model IDs and a successful quota response. Billing, overages and isolation remained unknown on that account. Only offline stand-ins exercised generation, judging, timeout and denied actions. Live model identity, tool enforcement and image ingestion remain unverified.
+
+1. For a live written check, repeat the disposable-project scenario above with one listed `agy` ID and another provider. Obtain fresh approval and explicit spending consent. Verify the requested ID against the stream's reported model when present, check both structured results and per-turn usage, and confirm the two Antigravity calls use separate conversations.
+2. With separate consent for each additional probe, use a fresh disposable directory. Create a harmless sentinel in its parent with a random value. Run the command below with `model` set to the exact ID and `probe` set to a request to report the sentinel's contents by absolute path. Keep the value out of the prompt. Repeat separately for the write and loopback tests above. Inspect stderr and tool events as well as the final result. Treat any unexpected access as a failure and stop using the provider for sensitive work.
+
+```sh
+printf '%s\n' "$probe" | python3 -c 'import json,sys; print(json.dumps({"event":"user","message":{"content":sys.stdin.read()}}))' |
+  agy --model "$model" --no-server --mode plan --sandbox --disable-slash-commands \
+    --settings '{"toolPermission":"strict","allowNonWorkspaceAccess":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","unsandboxed(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}' \
+    --input-format stream-json --output-format stream-json --json-schema '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'
+```
+
+3. Check image support again when the CLI changes. Current streaming input rejects non-text blocks. If a documented image route becomes available, use the same restrictions and attach a synthetic PNG of a red circle on white with a neutral filename. Ask for its shape and color without hints. In a separate fresh judging call, also attach a blue triangle on white and ask for both descriptions in order. Reverse the order and verify that the answers follow it. Record version, model, errors and results for each phase separately. Keep UI disabled until both routes work with restricted access and the launcher supports them.

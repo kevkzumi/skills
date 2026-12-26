@@ -1,10 +1,15 @@
 """Exercise the linked beta from a separate project without live participants."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bake_off import participants
 
 
 SKILL = Path(__file__).resolve().parents[2] / "skills/in-progress/bake-off"
@@ -109,7 +114,7 @@ class BakeOffTests(unittest.TestCase):
     def test_approved_brief_shows_missing_tools_and_budget_before_selection(self):
         self.assertNotIn("providers", self.preview())
         report = self.inventory()
-        for tool in ("codex", "claude"):
+        for tool in ("codex", "claude", "agy"):
             self.assertFalse(report["providers"][tool]["installed"])
             self.assertFalse(report["providers"][tool]["eligible"])
         self.assertEqual(report["calls_per_model"], {"generate": 1, "refine": 0, "judge": 1})
@@ -117,14 +122,47 @@ class BakeOffTests(unittest.TestCase):
         self.hosts()
         self.assertEqual(self.inventory()["calls_per_model"], {"generate": 1, "refine": 1, "judge": 1})
 
-    def install(self):
+    def install(self, *extra):
         self.log = self.root / "log"
         self.log.mkdir()
         self.env["CODEX_HOME"] = str(self.root)
-        for tool in ("codex", "claude"):
+        for tool in ("codex", "claude", *extra):
             cli = self.root / tool
             cli.write_text(f"#!{sys.executable}\n" + Path(__file__).with_name("bake_off_stand_in.py").read_text())
             cli.chmod(0o755)
+
+    def test_agy_requires_authenticated_usage_and_an_exact_advertised_model(self):
+        self.install("agy")
+        info = self.inventory()["providers"]["agy"]
+        self.assertTrue(info["eligible"])
+        self.assertEqual(info["models"], ["third"])
+        self.assertEqual(info["authentication"], "verified")
+        self.assertEqual(info["usage"], "account quota available")
+        self.assertEqual(info["isolation"], "unknown")
+        self.assertNotIn("secret", json.dumps(info))
+        self.assertIn("Ineligible", self.start(expected=2, models=("codex:first", "agy:missing"))["error"])
+        for failure in ("logged-out", "no-models", "no-settings"):
+            with self.subTest(failure=failure):
+                marker = self.log / failure
+                marker.touch()
+                self.assertFalse(self.inventory()["providers"]["agy"]["eligible"])
+                marker.unlink()
+        self.assertFalse((self.log / "called").exists())
+
+    def test_agy_reports_inherited_credit_overages_without_changing_settings(self):
+        self.install("agy")
+        settings = self.root / ".gemini/antigravity-cli/settings.json"
+        settings.parent.mkdir(parents=True)
+        for value, expected in [(True, "enabled"), (False, "disabled"), (None, "unknown")]:
+            raw = json.dumps(dict(useG1Credits=value, modelProvider="gemini", other="secret"))
+            settings.write_text(raw)
+            info = self.inventory()["providers"]["agy"]
+            self.assertEqual(settings.read_text(), raw)
+            self.assertEqual(info["overages"], expected)
+            self.assertEqual(info["billing"], "metered provider configured")
+            self.assertNotIn("secret", json.dumps(info))
+        self.assertIn("spend", self.start(expected=2, spend=False, models=("agy:third", "codex:first"))["error"])
+        self.assertFalse((self.log / "called").exists())
 
     def test_non_consuming_inventory_separates_route_and_unknowns_from_eligibility(self):
         self.install()
@@ -151,6 +189,7 @@ class BakeOffTests(unittest.TestCase):
             self.assertEqual(info["overages"], "unknown")
         (self.log / "overages-disabled").touch()
         self.assertEqual(self.inventory()["providers"]["claude"]["overages"], "disabled")
+        self.env["GEMINI_API_KEY"] = "secret"
         self.env["ANTHROPIC_API_KEY"] = "sk-secret"
         (self.log / "metered").touch()
         providers = self.inventory()["providers"]
@@ -173,7 +212,8 @@ class BakeOffTests(unittest.TestCase):
         self.assertFalse(codex["eligible"])
         self.assertEqual(codex["missing"].count("--disable"), 1)
         (self.log / "logged-out").touch()
-        for info in self.inventory()["providers"].values():
+        providers = self.inventory()["providers"]
+        for info in (providers["codex"], providers["claude"]):
             self.assertEqual(info["authentication"], "unsupported")
             self.assertFalse(info["eligible"])
         self.assertFalse((self.log / "called").exists())
@@ -207,6 +247,17 @@ class BakeOffTests(unittest.TestCase):
         models = [opus, "claude:claude-opus-5-5", "claude:sonnet"]
         self.assertEqual(list(self.start(models=models)["authors"].values()), models)
 
+    def test_agy_streamed_text_does_not_qualify_for_either_ui_phase(self):
+        self.install("agy")
+        self.hosts()
+        info = self.inventory()["providers"]["agy"]
+        self.assertFalse(info["eligible"])
+        self.assertEqual(info["image_route"], "unsupported")
+        self.assertEqual(info["screenshots"], dict(refine="unsupported", judge="unsupported"))
+        self.assertIn("text", info["limitation"])
+        self.assertIn("Ineligible", self.start(expected=2, models=("codex:first", "agy:third"))["error"])
+        self.assertFalse((self.log / "called").exists())
+
     def test_hidden_text_only_model_cannot_enter_ui_even_by_explicit_selection(self):
         self.install()
         (self.root / "models_cache.json").write_text(json.dumps(
@@ -217,7 +268,7 @@ class BakeOffTests(unittest.TestCase):
         self.assertFalse((self.log / "called").exists())
 
     def test_start_rechecks_eligibility_for_the_approved_workflow_no_substitution(self):
-        self.install()
+        self.install("agy")
         (self.log / "no-image").touch()
         for info in self.inventory()["providers"].values():
             self.assertTrue(info["eligible"])
@@ -246,6 +297,64 @@ class BakeOffTests(unittest.TestCase):
 
     def calls(self, stage):
         return [json.loads(path.read_text()) for path in sorted(self.log.glob(stage + "-*.json"))]
+
+    def test_agy_uses_private_restricted_text_turns_for_generation_and_judging(self):
+        self.install("agy")
+        models = ("codex:first", "agy:third")
+        done = self.start(models=models)
+        self.assertEqual(done["stage"], "complete")
+        result = json.loads(Path(done["json"]).read_text())
+        self.assertCountEqual(result["authors"].values(), models)
+        agy = [row for row in result["attempts"] if row["tool"] == "agy"]
+        self.assertEqual([row["stage"] for row in agy], ["generate", "judge"])
+        for row in agy:
+            self.assertEqual(row["requested_model"], "third")
+            self.assertEqual(row["resolved_models"], ["third"])
+            self.assertEqual(row["usage"], {"input_tokens": 54})
+        calls = self.calls("generate") + self.calls("judge")
+        self.assertEqual(len({call["cwd"] for call in calls}), 4)
+        for call in calls:
+            self.assertEqual(call["prompt"]["brief"], self.plan)
+            if call["prompt"]["stage"] == "judge":
+                evidence = json.dumps(call["prompt"]["evidence"])
+                self.assertIn("Use Log", evidence)
+                self.assertNotRegex(evidence, "third|first|Antigravity|Gemini|Google")
+            if call["tool"] != "agy":
+                continue
+            self.assertEqual(call["model"], "third")
+            args = call["args"]
+            for flag in ("--no-server", "--sandbox", "--disable-slash-commands"):
+                self.assertIn(flag, args)
+            for flag in ("--continue", "--conversation", "--resume", "--dangerously-skip-permissions"):
+                self.assertNotIn(flag, args)
+            for flag in ("--input-format", "--output-format"):
+                self.assertEqual(args[args.index(flag) + 1], "stream-json")
+            self.assertEqual(args[args.index("--mode") + 1], "plan")
+            settings = json.loads(args[args.index("--settings") + 1])
+            self.assertFalse(settings["allowNonWorkspaceAccess"])
+            self.assertEqual(settings["toolPermission"], "strict")
+            self.assertNotIn("useG1Credits", settings)
+            self.assertTrue({"read_file(*)", "write_file(*)", "command(*)", "unsandboxed(*)",
+                             "read_url(*)", "execute_url(*)", "mcp(*)"} <= set(settings["permissions"]["deny"]))
+
+    def test_agy_denied_read_or_failed_turn_withholds_the_entry_even_after_exit_zero(self):
+        self.install("agy")
+        for fault, reason in [("denied", "denied"), ("stderr", "denied"), ("error", "failed"),
+                              ("changed", "model"), ("extra", "turn")]:
+            with self.subTest(fault=fault):
+                self.env["AGY_FAULT"] = fault
+                result = self.start(expected=2, models=("codex:first", "agy:third"))
+                self.assertEqual(result["stage"], "generate")
+                self.assertIn(reason, result["failures"]["E2"])
+                self.assertNotIn("private", json.dumps(result))
+                self.assertFalse(self.calls("judge"))
+
+    def test_agy_timeout_discards_a_hung_provider_turn(self):
+        self.install("agy")
+        self.env["AGY_FAULT"] = "timeout"
+        with patch.dict(os.environ, self.env, clear=True), patch.dict(participants.TIMEOUT, generate=0.5):
+            with self.assertRaisesRegex(ValueError, "Timeout"):
+                participants.call("agy", "third", "generate", {"stage": "generate"}, {})
 
     def test_two_generators_then_two_fresh_judges_share_only_approved_inputs_and_blind_evidence(self):
         self.install()
