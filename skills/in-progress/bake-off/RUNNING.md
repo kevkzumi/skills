@@ -1,6 +1,18 @@
 # Running the beta
 
-Use Python 3.9+ on macOS or Linux and a full fork checkout linked by `scripts/link-skills.sh`. A copied skill folder lacks the orchestrator. Set `runner` to the absolute path of this skill's `scripts/bake-off.py` and `brief` to a private temporary JSON file outside the project. Run these commands from the target project root. Only the coordinator needs them.
+Use Python 3.9+ on macOS or Linux and a full fork checkout linked by `scripts/link-skills.sh`. A copied skill folder lacks the orchestrator. Set `runner` to the absolute path of this skill's `scripts/bake-off.py`. For a new run, set `brief` to a private temporary JSON file outside the project. Run commands from the target project root except when browsing. Only the coordinator needs them.
+
+## Browse
+
+Use the same user-local state location in any directory or harness. These commands read saved sessions across projects without running provider checks, launching a browser or rewriting reports. The original project checkout and temporary files can be gone.
+
+```sh
+python3 "$runner" list
+python3 "$runner" show
+python3 "$runner" show --session "$id"
+```
+
+`list` returns summaries, most recently updated first. Older sessions may show a project identifier instead of a path. With one session, `show` selects it. With several, it offers the same choices as `list`. Set `id` to the user's chosen session ID. A completed result links the retained `html`, `markdown` and `json` reports and each entry's `source` and UI `screenshot` under `entries`. Keep the returned session ID for follow-up work.
 
 ## Brief
 

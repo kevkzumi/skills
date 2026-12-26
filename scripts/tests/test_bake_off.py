@@ -686,6 +686,9 @@ class BakeOffTests(unittest.TestCase):
         self.assertEqual(self.cli(*resume, "--cancel")["stage"], "cancelled")
         self.assertEqual(self.cli(*resume, "--authorize-spend")["stage"], "cancelled")
         self.assertEqual(self.cli("resume")["sessions"], [])
+        cancelled = self.cli("show", "--session", blocked["session"])
+        self.assertEqual(cancelled["stage"], "cancelled")
+        self.assertNotRegex(json.dumps(cancelled), "resume|entries|SQLite")
         self.assertEqual(len(self.calls("generate")), 2)
         self.assertFalse(self.calls("judge"))
 
@@ -749,6 +752,73 @@ class BakeOffTests(unittest.TestCase):
                 self.assertEqual(list(stopped["failures"]), ["E1"])
                 self.assertNotIn("authors", stopped)
                 self.assertEqual(self.calls("judge"), [])
+
+    def test_empty_history_explains_how_to_start_without_creating_state(self):
+        self.env["XDG_STATE_HOME"] = str(self.root / "history")
+        for command in ("list", "show"):
+            result = self.cli(command)
+            self.assertEqual(result["sessions"], [])
+            self.assertIn("/bake-off <objective>", result["message"])
+        self.assertFalse((self.root / "history").exists())
+
+    def test_browse_offers_all_projects_and_withholds_partial_votes_after_checkout_removal(self):
+        self.install("agy")
+        self.env["XDG_STATE_HOME"] = str(self.root / "history")
+        completed = self.start()
+        first = dict(session=completed["session"], project=str(self.project.resolve()),
+                     objective=self.plan["objective"], stage="complete")
+        self.project.rmdir()
+        self.project = self.root / "other project"
+        self.project.mkdir()
+        (self.log / "fault-judge-second").write_text("{}")
+        self.plan["objective"] = "Design a sync protocol"
+        blocked = self.start(expected=2)
+        second = dict(session=blocked["session"], project=str(self.project.resolve()),
+                      objective=self.plan["objective"], stage="judge")
+        self.project.rmdir()
+        self.brief.unlink()
+        self.project = self.root
+        for tool in ("codex", "claude", "agy"):
+            (self.root / tool).write_text('#!/bin/sh\necho called > "$HOME/probe"\n')
+        for command in ("list", "show"):
+            result = self.cli(command)
+            self.assertCountEqual(result["sessions"], [first, second])
+            self.assertIn("--session", result["message"])
+        incomplete = self.cli("show", "--session", blocked["session"])
+        self.assertIn("/bake-off resume", incomplete.pop("message"))
+        self.assertEqual(incomplete, second)
+        self.assertIn("list", self.cli("show", "--session", "0" * 32, expected=2)["error"])
+        reopened = self.cli("show", "--session", completed["session"])
+        for field in ("session", "json", "html", "markdown", "winners", "authors"):
+            self.assertEqual(reopened[field], completed[field])
+        result, _, _ = self.read_and_check_reports(reopened)
+        for key, entry in result["entries"].items():
+            self.assertEqual(Path(reopened["entries"][key]["source"]).read_text(),
+                             (Path(completed["json"]).parent / entry["source"]).read_text())
+        self.assertFalse((self.root / "probe").exists())
+
+    def test_show_reopens_the_only_ui_result_without_rewriting_or_rendering_anything(self):
+        self.install()
+        self.hosts()
+        done = self.start()
+        self.brief.unlink()
+        self.project.rmdir()
+        self.project = self.root
+        self.env["PLAYWRIGHT_BROWSERS_PATH"] = str(self.root / "no-browser")
+
+        def files():
+            return {p: p.stat().st_mtime_ns for p in self.root.rglob("*") if p.is_file()}
+
+        before = files()
+        reopened = self.cli("show")
+        self.assertEqual(files(), before)
+        self.assertEqual(reopened["session"], done["session"])
+        result, _, _ = self.read_and_check_reports(reopened)
+        self.assertEqual(result["brief"], self.plan)
+        for key, entry in result["entries"].items():
+            for field in ("source", "screenshot"):
+                original = Path(done["json"]).parent / entry[field]
+                self.assertEqual(Path(reopened["entries"][key][field]).read_bytes(), original.read_bytes())
 
     def test_resume_offers_only_this_projects_incomplete_sessions_without_revealing_votes(self):
         self.install()

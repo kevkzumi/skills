@@ -19,9 +19,41 @@ import provider_cli
 from . import participants, preflight, reports, visual, voting
 
 
+def storage_root():
+    return Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state"))
+
+
+def saved_sessions(base, session="*"):
+    paths = (p for p in base.glob(f"{session}/state.json")
+             if not (p.is_symlink() or p.parent.is_symlink() or p.parent.parent.is_symlink()))
+    for path in sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True):
+        yield path.parent, json.loads(path.read_text())
+
+
+def browse(args):
+    selected = uuid.UUID(hex=args.session).hex if args.command == "show" and args.session is not None else None
+    matches = {}
+    for directory, state in saved_sessions(storage_root() / "bake-off", f"*/{selected or '*'}"):
+        matches[directory] = dict(session=state["session"], project=state.get("project", directory.parent.name),
+                                  stage=state["stage"], objective=state["brief"]["objective"])
+    if not matches:
+        if selected:
+            raise ValueError("Session not found. Choose an ID from /bake-off list.")
+        return dict(sessions=[], message="No saved sessions. Start with /bake-off <objective>.")
+    if args.command == "list" or len(matches) > 1:
+        return dict(sessions=list(matches.values()), message="Choose a session, then use show --session ID.")
+    directory, summary = matches.popitem()
+    if summary["stage"] == "complete":
+        result = json.loads((directory / "results.json").read_text())
+        return dict(summary, **published(directory, result))
+    if summary["stage"] == "cancelled":
+        return summary
+    return dict(summary, message="Use /bake-off resume from the original project root to continue.")
+
+
 def roots():
     project = Path.cwd().resolve()
-    storage = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state"))
+    storage = storage_root()
     sessions = storage / "bake-off" / hashlib.sha256(os.fsencode(project)).hexdigest()
     work = storage / "bake-off-work"
     if any(path.resolve().is_relative_to(project) for path in (sessions, work, Path(tempfile.gettempdir()))):
@@ -192,7 +224,7 @@ def start(package):
     directory.mkdir(parents=True)
     entries = {f"E{i}": dict(model=model) for i, model in enumerate(package["roster"], 1)}
     state = dict(package, entries=entries, session=directory.name, stage="generate", attempts=[],
-                 scratch=uuid.uuid4().hex)
+                 scratch=uuid.uuid4().hex, project=str(Path.cwd().resolve()))
     with locked(directory):
         save(directory, state)
         return advance(directory, state, work)
@@ -233,15 +265,22 @@ def advance(directory, state, work):
     result = dict(voting.tally(authors, slots, state["brief"]["criteria"]), authors=authors,
                   entries=entries, brief=state["brief"], attempts=state["attempts"], session=state["session"],
                   changes=state.get("changes", []))
-    path = save(directory, result, "results", indent=2)
+    save(directory, result, "results", indent=2)
     html, markdown = reports.render(result)
-    page, document = directory / "report.html", directory / "report.md"
-    page.write_text(html, encoding="utf-8")
-    document.write_text(markdown, encoding="utf-8")
+    done = published(directory, result)
+    Path(done["html"]).write_text(html, encoding="utf-8")
+    Path(done["markdown"]).write_text(markdown, encoding="utf-8")
     state["stage"] = "complete"
     save(directory, state)
-    return dict(stage="complete", session=state["session"], winners=result["winners"], authors=authors,
-                json=str(path), html=str(page), markdown=str(document))
+    return done
+
+
+def published(directory, result):
+    entries = {key: {field: str(directory / entry[field]) for field in ("source", "screenshot") if field in entry}
+               for key, entry in result["entries"].items()}
+    return dict(stage="complete", session=result["session"], winners=result["winners"], authors=result["authors"],
+                entries=entries, json=str(directory / "results.json"), html=str(directory / "report.html"),
+                markdown=str(directory / "report.md"))
 
 
 def status(state):
@@ -360,11 +399,5 @@ def resume(args):
             return advance(directory, state, work)
     if spend or actions:
         raise ValueError("Choose an incomplete session in this project.")
-    sessions = []
-    for path in sorted(base.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-        if path.parent.is_symlink() or path.is_symlink():
-            continue
-        state = json.loads(path.read_text())
-        if state["stage"] not in ("complete", "cancelled"):
-            sessions.append(status(state))
+    sessions = [status(state) for _, state in saved_sessions(base) if state["stage"] not in ("complete", "cancelled")]
     return {"sessions": sessions}
