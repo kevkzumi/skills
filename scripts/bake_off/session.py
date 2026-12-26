@@ -231,10 +231,9 @@ def dispatch(directory, state, tasks, scratch, stage):
             state["attempts"].append(attempt)
             save(directory, state)
             images = []
-            if stage == "judge" and state["brief"]["mode"] == "ui":
-                images = [directory / state["entries"][entry]["screenshot"] for entry in task["labels"].values()]
-            elif stage == "synthesize" and state["brief"]["mode"] == "ui":
-                images = [directory / state["entries"][entry]["screenshot"] for entry in prompt["originals"]]
+            if stage in ("judge", "synthesize") and state["brief"]["mode"] == "ui":
+                order = task["labels"].values() if stage == "judge" else prompt["originals"]
+                images = [directory / state["entries"][entry]["screenshot"] for entry in order]
             elif stage == "refine" and "initial_screenshot" in task:
                 images = [directory / task["initial_screenshot"]]
             future = pool.submit(participants.call, tool, name, stage, prompt, schema, images, scratch=scratch)
