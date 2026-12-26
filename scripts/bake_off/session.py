@@ -96,8 +96,8 @@ def accept(directory, state, key, task, answer, identity):
         feedback, png = visual.capture(source, state["brief"], identity)
         if source and len(answer) != 1:
             feedback["errors"].append("Return only the submission field.")
-        task["feedback"] = feedback
         if state["stage"] == "generate":
+            task["feedback"] = feedback
             task["original"] = source
             if png:
                 task["initial_screenshot"] = key + "-initial.png"
@@ -105,7 +105,7 @@ def accept(directory, state, key, task, answer, identity):
             return
         if feedback["errors"]:
             raise ValueError(" ".join(feedback["errors"]))
-        task.update(source=key + ".html.txt", screenshot=key + ".png")
+        task.update(source=key + ".html.txt", screenshot=key + ".png", feedback=feedback)
         (directory / task["source"]).write_text(source, encoding="utf-8")
         (directory / task["screenshot"]).write_bytes(png)
         task.pop("initial_screenshot", None)
@@ -176,12 +176,19 @@ def phase(directory, state, tasks, scratch):
             key = attempt["slot"]
             task = tasks[key]
             attempt["seconds"] = round(time.time() - attempt["started"], 3)
+            retried = task.pop("retrying", False)
             try:
                 answer, metadata = future.result()
                 attempt.update(metadata)
             except provider_cli.ProviderError as error:
                 attempt.update(error.metadata)
-                task["error"] = attempt["error"] = str(error)
+                attempt["error"] = str(error)
+                if stage != "judge" and not retried and str(error) in ("Timeout.", "Transient failure."):
+                    task["retrying"] = True
+                else:
+                    task["error"] = str(error)
+                    if str(error) in ("Billing.", "Rate limit."):
+                        print(stage, key, str(error), file=sys.stderr, flush=True)
             except (ValueError, OSError):
                 task["error"] = attempt["error"] = "Provider failure."
             else:
@@ -195,7 +202,6 @@ def phase(directory, state, tasks, scratch):
     for key, task in tasks.items():
         if "pending" in task:
             finalize(directory, state, key, task)
-    return {key: task["error"] for key, task in tasks.items() if "error" in task}
 
 
 @contextmanager
@@ -233,12 +239,20 @@ def advance(directory, state, work):
     authors = {key: task["model"] for key, task in entries.items()}
     try:
         while True:
-            if phase(directory, state, state.get("slots", entries), scratch):
+            tasks = state.get("slots", entries)
+            phase(directory, state, tasks, scratch)
+            retries = [task for task in tasks.values() if task.get("retrying")]
+            if retries:
+                preflight.recheck(state, retries)
+                save(directory, state)
+                continue
+            if any("error" in task for task in tasks.values()):
                 return status(state)
             if state["stage"] == "judge":
                 break
             if state["stage"] == "generate" and state["brief"]["mode"] == "ui":
                 state["stage"] = "refine"
+                preflight.recheck(state, [task for task in entries.values() if needs_call("refine", task)])
             else:
                 state.update(stage="judge", slots=dict(zip(entries, voting.schedule(authors))))
             save(directory, state)
@@ -248,7 +262,8 @@ def advance(directory, state, work):
         draft.unlink()
     slots = state["slots"].values()
     result = dict(voting.tally(authors, slots, state["brief"]["criteria"]), authors=authors,
-                  entries=entries, brief=state["brief"], attempts=state["attempts"], session=state["session"])
+                  entries=entries, brief=state["brief"], attempts=state["attempts"], session=state["session"],
+                  changes=state.get("changes", []))
     path = save(directory, result, "results", indent=2)
     state["stage"] = "complete"
     save(directory, state)
@@ -257,6 +272,8 @@ def advance(directory, state, work):
 
 
 def status(state):
+    if state["stage"] == "cancelled":
+        return dict(session=state["session"], stage="cancelled", objective=state["brief"]["objective"])
     entries = state["entries"]
     ui = state["brief"]["mode"] == "ui"
     slots = state.get("slots", {})
@@ -272,38 +289,91 @@ def status(state):
         operation = "resolve failures"
     return dict(session=state["session"], stage=state["stage"], objective=state["brief"]["objective"],
                 models=state["roster"], completed=completed, remaining=remaining,
-                pending_validation=pending, next=operation, failures=failures)
+                pending_validation=pending, next=operation, failures=failures,
+                failed_models={key: entries[key]["model"] for key in failures} if not slots else {})
 
 
-def resume(session, spend):
+def resume(args):
     base, work = roots()
-    if session:
-        directory = base / uuid.UUID(hex=session).hex
+    spend = args.authorize_spend
+    choices = args.retry + [key for key, model in args.replace]
+    actions = sum([bool(choices), args.pause, args.cancel, args.drop, args.preflight])
+    if actions > 1:
+        raise ValueError("Run preflight, retry or replacement, continuation, pause or cancellation separately.")
+    if args.session:
+        directory = base / uuid.UUID(hex=args.session).hex
         with locked(directory):
             state = json.loads((directory / "state.json").read_text())
             if state["stage"] == "complete":
                 raise ValueError("Session already complete.")
+            if state["stage"] == "cancelled":
+                return status(state)
+            if args.preflight:
+                return preflight.inventory(state["brief"])
+            if state["stage"] == "judge" and actions:
+                raise ValueError("Choose recovery options only for failed contestants.")
             if state["stage"] == "judge":
                 outstanding = [slot["judge"] for slot in state["slots"].values()
                                if needs_call("judge", slot)]
                 if outstanding:
                     preflight.authorize(state["brief"], state["roster"], spend, outstanding_judges=outstanding)
             else:
-                report = preflight.authorize(state["brief"], state["roster"], spend)
+                entries = state["entries"]
+                changes = state.setdefault("changes", [])
+                if args.pause or args.cancel:
+                    if args.cancel:
+                        state["stage"] = "cancelled"
+                    else:
+                        changes.append(dict(pause=state["stage"]))
+                    save(directory, state)
+                    return status(state)
+                failures = [key for key, entry in entries.items() if "error" in entry]
+                # Validate interrupted refinements under their original stage before a replacement generates.
+                if any("pending" in entry for entry in entries.values()):
+                    if state["brief"]["mode"] == "ui" and visual.environment(state["brief"]) != state["renderer"]:
+                        raise ValueError("Resume with the original Chromium version and capture settings.")
+                    for key, entry in entries.items():
+                        if "pending" in entry:
+                            finalize(directory, state, key, entry)
+                    if any("error" in entry and key not in failures for key, entry in entries.items()):
+                        return status(state)
+                if args.drop:
+                    if not failures:
+                        raise ValueError("Continue separately to drop all failed contestants.")
+                    if sum(is_complete(state["stage"], e) for e in entries.values()) < 2:
+                        raise ValueError("At least two successful contestants required.")
+                    for key in failures:
+                        changes.append(dict(dropped=key, model=entries.pop(key)["model"]))
+                elif failures and not choices:
+                    return status(state)
+                elif sorted(choices) != sorted(failures):
+                    raise ValueError("Choose once for each failed contestant.")
+                for key in args.retry:
+                    del entries[key]["error"]
+                    changes.append(dict(retry=key))
+                for key, model in args.replace:
+                    previous = entries[key]["model"]
+                    if model.casefold() == previous.casefold():
+                        raise ValueError("Choose a different replacement.")
+                    changes.append(dict(role="model", slot=key, before=previous, after=model))
+                    entries[key] = dict(model=model)
+                    state["stage"] = "generate"
+                report = preflight.authorize(state["brief"], [e["model"] for e in entries.values()], spend)
                 if "renderer" in report and report["renderer"] != state["renderer"]:
                     raise ValueError("Resume with the original Chromium version and capture settings.")
+                state.update(report)
             for attempt in state["attempts"]:
                 if "seconds" not in attempt:
                     attempt.update(error="interrupted", seconds=None)
             save(directory, state)
             return advance(directory, state, work)
-    if spend:
+    if spend or actions:
         raise ValueError("Choose an incomplete session in this project.")
     sessions = []
     for path in sorted(base.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         if path.parent.is_symlink() or path.is_symlink():
             continue
         state = json.loads(path.read_text())
-        if state["stage"] != "complete":
+        if state["stage"] not in ("complete", "cancelled"):
             sessions.append(status(state))
     return {"sessions": sessions}

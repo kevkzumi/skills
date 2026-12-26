@@ -100,23 +100,28 @@ def parse(tool, stdout, directory, name, model, *, stream=False, object_pairs_ho
         if tool == "agy":
             return parse_antigravity_events(events, model)
         turns = [event for event in events if event.get("type") == "turn.completed"]
-        if not turns or any(event.get("type") in ("error", "turn.failed") for event in events):
-            raise ValueError("Codex did not return a successful completed turn.")
-        message = (directory / (name + "-last-message.json")).read_text()
         # Codex JSON events do not expose a verified resolved model identity.
-        answer = json.loads(message, object_pairs_hook=object_pairs_hook)
-        return answer, dict(identity(tool, model), usage=turns[-1].get("usage"))
+        metadata = dict(identity(tool, model), usage=turns[-1].get("usage") if turns else None)
+        if not turns or any(event.get("type") in ("error", "turn.failed") for event in events):
+            raise ProviderError("Codex did not return a successful completed turn.", metadata)
+        try:
+            message = (directory / (name + "-last-message.json")).read_text()
+            answer = json.loads(message, object_pairs_hook=object_pairs_hook)
+        except (OSError, ValueError):
+            raise ProviderError("Missing or invalid Codex response.", metadata) from None
+        return answer, metadata
     if tool != "claude":
         raise ValueError("Unsupported provider.")
     if stream:
         # The final stream event carries the same result envelope as JSON output.
         stdout = stdout.strip().rpartition("\n")[2]
     envelope = json.loads(stdout, object_pairs_hook=object_pairs_hook)
-    if (not isinstance(envelope, dict) or envelope.get("type") != "result"
-            or envelope.get("subtype") != "success" or envelope.get("is_error") is not False):
+    if not isinstance(envelope, dict) or envelope.get("type") != "result":
         raise ValueError("Reviewer did not return a successful result envelope.")
     model_usage = envelope.get("modelUsage")
     resolved = [key for key in model_usage if key.strip()] if isinstance(model_usage, dict) else []
     metadata = identity(tool, model, resolved)
     metadata.update(usage=envelope.get("usage"), model_usage=model_usage)
+    if envelope.get("subtype") != "success" or envelope.get("is_error") is not False:
+        raise ProviderError("Reviewer did not return a successful result envelope.", metadata)
     return envelope.get("structured_output"), metadata

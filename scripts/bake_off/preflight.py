@@ -213,6 +213,31 @@ def inventory(brief, choices=None):
                 calls_per_model=dict(generate=1, refine=int(brief["mode"] == "ui"), judge=1))
 
 
+def check_model(tool, name, info):
+    if (not info["eligible"] or (tool == "agy" and name not in info["models"])
+            or name.casefold() in (m.casefold() for m in info.get("unsupported_models", []))):
+        raise ValueError("Ineligible selection. Check preflight for " + tool)
+
+
+def recheck(state, tasks):
+    """Check only participants about to make another call under the original consent."""
+    choices = {}
+    for task in tasks:
+        tool, name = task["model"].split(":")
+        choices[name.casefold()] = tool
+    providers = {tool: inspect(tool, state["brief"]["mode"], choices) for tool in set(choices.values())}
+    for task in tasks:
+        tool, name = task["model"].split(":")
+        info = providers[tool]
+        try:
+            check_model(tool, name, info)
+            if any(info[key] != state["providers"][tool][key] for key in ("method", "billing", "overages")):
+                raise ValueError("Billing changed. Check preflight and renew spending consent.")
+        except ValueError as error:
+            task.pop("retrying", None)
+            task["error"] = str(error)
+
+
 def authorize(brief, models, spend, *, outstanding_judges=None):
     choices = {}
     for model in models:
@@ -232,10 +257,7 @@ def authorize(brief, models, spend, *, outstanding_judges=None):
     report = inventory(brief, choices)
     for model in models if outstanding_judges is None else outstanding_judges:
         tool, name = model.split(":")
-        info = report["providers"][tool]
-        if (not info["eligible"] or (tool == "agy" and name not in info["models"])
-                or name.casefold() in (m.casefold() for m in info.get("unsupported_models", []))):
-            raise ValueError("Ineligible selection. Check preflight for " + tool)
+        check_model(tool, name, report["providers"][tool])
     if brief["mode"] == "ui" and outstanding_judges is None:
         report["renderer"] = visual.environment(brief)
     return dict(report, roster=models,

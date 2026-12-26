@@ -93,6 +93,28 @@ Only one process can advance a session. The launcher rechecks eligibility for ou
 
 The launcher clears abandoned participant directories under `$XDG_STATE_HOME/bake-off-work` when continuing a run. Completion removes draft screenshots and keeps approved inputs, original submissions, final screenshots, votes, identities, attempts, available usage and results indefinitely. The project stays unchanged.
 
+### Contestant recovery
+
+On a generation or refinement failure, use the selected session ID to check current provider options without sending prompts. This works even if the original brief file is gone.
+
+```sh
+python3 "$runner" resume --session "$id" --preflight
+```
+
+After the user's decision, run only the matching command below. Substitute the failed slot IDs and the user's exact replacement. Repeat or combine `--retry` and `--replace` to cover each failed slot exactly once. Only pass the spend flag after fresh authorization for remaining calls, including possible retries.
+
+```sh
+python3 "$runner" resume --session "$id" --retry E1 --authorize-spend
+python3 "$runner" resume --session "$id" --replace E1 "$replacement" --authorize-spend
+python3 "$runner" resume --session "$id" --continue --authorize-spend
+python3 "$runner" resume --session "$id" --pause
+python3 "$runner" resume --session "$id" --cancel
+```
+
+Each attempt has the original stage timeout. A timeout or other transient failure gets at most one automatic retry. Billing problems, rate limits and final validation errors require a decision. A refinement retry reuses the original private draft. A replacement starts from the approved generation prompt and gets its own refinement for UI. Successful entries are preserved. The launcher checks eligibility and billing again before dispatch.
+
+`--continue` removes all failed contestants and requires at least two successful distinct models. The launcher schedules a balanced vote only after the final roster has valid entries. `--pause` leaves the decision open (exit 2). `--cancel` ends the run permanently without voting. Neither command sends prompts. Results include the choices under `changes` and timings, errors and available usage under `attempts`.
+
 ### Separate live smoke scenario
 
 Manual only. This consumes model usage. Automated tests run offline and leave real provider enforcement and live completion unverified.

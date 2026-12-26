@@ -21,11 +21,17 @@ def main():
     start.add_argument("--model", action="append", default=[], help="Explicit provider:model choice")
     resume = commands.add_parser("resume", allow_abbrev=False)
     resume.add_argument("--session")
+    resume.add_argument("--preflight", action="store_true", help="Recheck providers without dispatching")
+    resume.add_argument("--retry", action="append", default=[], metavar="SLOT")
+    resume.add_argument("--replace", action="append", nargs=2, default=[], metavar=("SLOT", "MODEL"))
+    resume.add_argument("--pause", action="store_true")
+    resume.add_argument("--cancel", action="store_true")
+    resume.add_argument("--continue", dest="drop", action="store_true")
     for command in (start, resume):
         command.add_argument("--authorize-spend", action="store_true")
     args = parser.parse_args()
     if args.command == "resume":
-        return session.resume(args.session, args.authorize_spend)
+        return session.resume(args)
     package = preflight.prepare(args.brief, args.approve)
     if args.command == "start":
         package.update(preflight.authorize(package["brief"], args.model, args.authorize_spend))

@@ -79,6 +79,34 @@ def unique_fields(pairs):
     return obj
 
 
+def failure(out, err, fallback):
+    # Usage counts and participant text can resemble HTTP statuses. Only inspect diagnostics.
+    messages = [err]
+    for line in out.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            messages.append(line)
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("is_error") or event.get("type") in ("error", "turn.failed"):
+            messages.extend(str(event.get(key, "")) for key in ("message", "result", "subtype"))
+        result = event.get("result")
+        if isinstance(result, dict) and result.get("error"):
+            messages.append(str(result["error"]))
+        if event.get("error"):
+            messages.append(str(event["error"]))
+    message = "\n".join(messages)
+    for kind, pattern in (("Billing.", r"billing|payment|credits|insufficient[_ ]quota|overage|\b402\b"),
+                          ("Rate limit.", r"rate[_ -]?limit|\b429\b|quota|usage limit|too many requests"),
+                          ("Timeout.", r"timeout|timed out"),
+                          ("Transient failure.", r"overloaded|temporar|connection reset|\b50[0234]\b")):
+        if re.search(pattern, message, re.I):
+            return kind
+    return fallback
+
+
 def call(tool, name, stage, prompt, schema, screenshots=(), *, scratch=None):
     env = {key: value for key, value in os.environ.items()
            if key not in ("CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "PWD", "OLDPWD")}
@@ -97,15 +125,19 @@ def call(tool, name, stage, prompt, schema, screenshots=(), *, scratch=None):
         images = screenshots if tool == "claude" else ()
         command = provider_cli.command(tool, options, directory, schema, "response", name, stream=bool(images))
         status, out, err = provider_cli.run(command, directory, payload, TIMEOUT[stage], env=env, images=images)
-        if status is None:
-            raise provider_cli.ProviderError("Timeout.")
-        if status != 0 and tool != "agy":
-            raise ValueError("Provider failure.")
-        answer, metadata = provider_cli.parse(tool, out, directory, "response", name, stream=bool(images),
-                                             object_pairs_hook=unique_fields if stage == "judge" else None)
+        try:
+            answer, metadata = provider_cli.parse(tool, out, directory, "response", name, stream=bool(images),
+                                                 object_pairs_hook=unique_fields if stage == "judge" else None)
+            if status != 0:
+                raise provider_cli.ProviderError("Provider failure.", metadata)
+        except (OSError, ValueError) as error:
+            reason = str(error) if isinstance(error, provider_cli.ProviderError) else "Provider failure."
+            if status is None:
+                reason = "Timeout."
+            if stage != "judge":
+                reason = failure(out, err, reason)
+            raise provider_cli.ProviderError(reason, getattr(error, "metadata", None)) from None
         # Headless Antigravity may soft-deny an action and still exit successfully.
         if tool == "agy" and (metadata.get("tool_attempted") or "denied" in err.lower()):
             raise provider_cli.ProviderError("Tool use denied.", metadata)
-        if status != 0:
-            raise provider_cli.ProviderError("Provider failure.", metadata)
         return answer, metadata
