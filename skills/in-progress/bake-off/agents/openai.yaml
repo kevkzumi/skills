@@ -1,5 +1,5 @@
 interface:
   display_name: "Bake-off"
-  short_description: "Prepare a shared brief for independent mockups or proposals"
+  short_description: "Compare written proposals or prepare a mockup brief"
 policy:
   allow_implicit_invocation: false

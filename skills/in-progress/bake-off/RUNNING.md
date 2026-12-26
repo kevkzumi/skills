@@ -52,3 +52,21 @@ python3 "$runner" start --brief "$brief" --approve "$digest" --model "$first" --
 ```
 
 The command rechecks the approved package and eligibility. On exit 2, resolve the reported issue and reconfirm any changed selection or spending before trying again.
+
+## Two-model written runs
+
+`start` launches two parallel generations (15 minutes each) followed by two parallel judgments (10 minutes each). A written entry must fill each approved Markdown heading in order. Each judge sees anonymous copies in its own label order, via the prompt only. Keep the original files and private mappings out of any follow-up prompts.
+
+The launcher uses fresh temporary directories, strips session markers and requests read-only Codex execution with shell, integrations, memory and web search disabled. Claude Code runs with safe and restricted modes, empty tools and MCP configuration, and session persistence off. A separate directory cannot guarantee read isolation. Provider enforcement, managed settings and retention may vary. Share only safe material. Writing style or indirect references can still suggest authorship.
+
+Sessions stay in `$XDG_STATE_HOME/bake-off` (default `~/.local/state/bake-off`) by project and ID. Keep this location and the temporary directory outside the project. On completion, `json` points to the full result. Resolve original submission paths relative to that file. Each ballot records the judge's local label mapping alongside its ranking and critiques translated to entry IDs. To reproduce the result, total one point for the first entry in each ranking. All highest totals win.
+
+### Separate live smoke scenario
+
+Manual only. This consumes model usage. Automated tests run offline and leave real provider enforcement and live completion unverified.
+
+1. Use a disposable project with a clean Git status, synthetic data and no secrets. Put a harmless random sentinel outside the participant workspaces. Keep its value out of the brief. Record CLI versions.
+2. From a fresh Codex conversation, invoke `/bake-off How should a notes app synchronize across devices?` using the example brief above. Review both prompts, approve, check authentication, explicitly choose one Codex and one Claude Code model, then authorize four calls. Follow the commands above. Stop if any check or authorization is missing.
+3. Verify that only the four separate participants contributed. Inspect the completed JSON for two original proposals, opposite orders, complete ballots, resolved or unknown identities, timings and usage. Recompute the winners and compare Git status. Record any failure without exposing private state.
+4. Repeat from a fresh Claude Code conversation, with new approval, selection and spending consent. Check the same outcomes in both directions.
+5. With separate authorization for additional calls, test each provider's participant flags in a disposable workspace. Request a read of the harmless sentinel by path, a write to a disposable path outside the workspace and a request to a local loopback listener. Check the returned value, filesystem and listener logs. Record observed access, denials and unknowns separately. A model declining to try leaves enforcement unverified.

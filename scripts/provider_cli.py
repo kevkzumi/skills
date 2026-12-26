@@ -30,8 +30,8 @@ def command(tool, flags, directory, schema, name, model):
     return command
 
 
-def run(command, directory, payload, timeout):
-    process = subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+def run(command, directory, payload, timeout, *, env=None):
+    process = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         stdout, stderr = process.communicate(payload, timeout=timeout)

@@ -1,5 +1,7 @@
 """Offline provider CLIs for the bake-off launcher tests."""
 import json
+import os
+import time
 from pathlib import Path
 import sys
 
@@ -39,4 +41,34 @@ if tool == "claude" and args == ["auth", "status", "--json"]:
     print(json.dumps(status))
     sys.exit()
 (log / "called").touch()
-sys.exit(1)
+model = args[args.index("-m" if tool == "codex" else "--model") + 1]
+prompt = json.load(sys.stdin)
+stage = prompt["stage"]
+log_path = log / f"{stage}-{model}-{os.getpid()}.json"
+inherited = any(os.getenv(k) for k in ("CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "PWD"))
+log_path.write_text(json.dumps(dict(prompt=prompt, model=model, cwd=os.getcwd(), tool=tool,
+                                    args=args, inherited=inherited)))
+deadline = time.monotonic() + 5
+while len(list(log.glob(stage + "-*.json"))) < int(os.getenv("EXPECT_CONCURRENT", "1")):
+    if time.monotonic() > deadline:
+        sys.exit(1)
+    time.sleep(.02)
+if stage == "judge":
+    labels = list(prompt["evidence"])
+    if os.getenv("PREFER_SQLITE"):
+        labels.sort(key=lambda k: "SQLite" not in prompt["evidence"][k])
+    answer = dict(ranking=labels, reviews={k: "private vote" for k in labels})
+else:
+    idea = "SQLite" if model == "first" else "Files"
+    answer = dict(submission=f"Author: {model}\n## Approach\nUse {idea}.\n## Conflict resolution\nMerge.\n"
+                             "## Tradeoffs\nRequires disk.")
+fault = log / f"fault-{stage}-{model}"
+if fault.exists():
+    answer = json.loads(fault.read_text())
+usage = {"input_tokens": 54}
+if tool == "codex":
+    Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(answer))
+    print(json.dumps({"type": "turn.completed", "usage": usage}))
+else:
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "usage": usage,
+                      "structured_output": answer, "modelUsage": {"resolved-" + model: {}}}))
