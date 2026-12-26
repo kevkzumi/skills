@@ -34,6 +34,8 @@ if tool == "claude" and args == ["auth", "status", "--json"]:
     status = dict(loggedIn=True, authMethod="claude.ai", email="secret@example.com")
     if (log / "metered").exists():
         status["extraUsageEnabled"] = True
+    elif (log / "overages-disabled").exists():
+        status["extraUsageEnabled"] = False
     print(json.dumps(status))
     sys.exit()
 (log / "called").touch()

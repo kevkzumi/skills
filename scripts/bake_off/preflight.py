@@ -1,4 +1,4 @@
-"""Build the shared contestant inputs before contacting providers."""
+"""Prepare shared inputs, check local provider capabilities and confirm the roster."""
 import hashlib
 import json
 import os
@@ -59,14 +59,15 @@ def prepare(path, approval):
 
 
 FLAGS = {
-    "codex": ("--json", "--output-schema", "--output-last-message", "--ignore-user-config",
+    "codex": ("--ignore-user-config",
               "--ignore-rules", "--no-read-memories", "--no-subagents", "--ephemeral",
               "--web-search", "--sandbox", "--skip-git-repo-check"),
-    "claude": ("--json-schema", "--output-format", "--safe-mode", "--restricted", "--tools",
+    "claude": ("--safe-mode", "--restricted", "--tools",
                "--strict-mcp-config", "--mcp-config", "--permission-mode", "--disable-slash-commands",
                "--no-session-persistence", "--print"),
 }
 
+CLAUDE_ALIASES = ("opus", "sonnet", "haiku", "fable")
 CREDENTIALS = {
     "codex": ("OPENAI_API_KEY", "CODEX_API_KEY"),
     "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
@@ -88,12 +89,12 @@ def codex_models():
     cache = Path(os.getenv("CODEX_HOME", Path.home() / ".codex")) / "models_cache.json"
     try:
         return [row for row in json.loads(cache.read_text())["models"]
-                if isinstance(row.get("slug"), str) and row.get("visibility") != "hide"]
+                if isinstance(row.get("slug"), str)]
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return []
 
 
-def inspect(tool, mode):
+def inspect(tool, mode, choices):
     present = bool(shutil.which(tool))
     result = dict(installed=present, eligible=False, authentication="unknown", method="unknown",
                   billing=METERED if any(os.getenv(k) for k in CREDENTIALS[tool]) else "unknown",
@@ -105,7 +106,7 @@ def inspect(tool, mode):
     if code != 0 or not help_text:
         return result
     options = set(re.findall(r"--[\w-]+", help_text))
-    missing = [arg for arg in (*FLAGS[tool], "--model") if arg not in options]
+    missing = [arg for arg in (*provider_cli.OUTPUT_FLAGS[tool], *FLAGS[tool], "--model") if arg not in options]
     image = ("--image" in options if tool == "codex" else
              "--input-format" in options and "--verbose" in options and "stream-json" in help_text)
     result.update(missing=missing, image_route="verified" if image else "unsupported")
@@ -121,13 +122,15 @@ def inspect(tool, mode):
             elif "api key" in status.lower():
                 result.update(method="api key", billing=METERED)
         for row in codex_models():
+            visible = row.get("visibility") != "hide"
             modalities = row.get("input_modalities")
             if mode == "ui" and isinstance(modalities, list) and "image" not in modalities:
-                result.setdefault("unsupported_models", []).append(row["slug"])
-            else:
+                if visible or choices.get(row["slug"].casefold()) == tool:
+                    result.setdefault("unsupported_models", []).append(row["slug"])
+            elif visible:
                 result["models"].append(row["slug"])
     else:
-        result["models"] = re.findall(r"'(opus|sonnet|haiku|fable)'", help_text)
+        result["models"] = re.findall("'(" + "|".join(CLAUDE_ALIASES) + ")'", help_text)
         try:
             code, auth = probe(tool, "auth", "status", "--json")
             status = json.loads(auth)
@@ -139,8 +142,9 @@ def inspect(tool, mode):
                     result["method"] = "subscription"
                 elif status.get("authMethod") in ("api_key", "api_key_helper", "third_party"):
                     result.update(method=status["authMethod"], billing=METERED)
-                if status.get("extraUsageEnabled") is True:
-                    result["overages"] = "enabled"
+                extra = status.get("extraUsageEnabled")
+                if isinstance(extra, bool):
+                    result["overages"] = "enabled" if extra else "disabled"
         except (ValueError, AttributeError):
             pass
     result["eligible"] = (not missing and result["authentication"] == "verified"
@@ -148,8 +152,8 @@ def inspect(tool, mode):
     return result
 
 
-def inventory(brief):
-    providers = {tool: inspect(tool, brief["mode"]) for tool in FLAGS}
+def inventory(brief, choices=None):
+    providers = {tool: inspect(tool, brief["mode"], choices or {}) for tool in FLAGS}
     return dict(providers=providers, optional_synthesis_calls=1,
                 calls_per_model=dict(generate=1, refine=int(brief["mode"] == "ui"), judge=1))
 
@@ -164,9 +168,13 @@ def authorize(brief, models, spend):
         choices[name.casefold()] = tool
     if len(choices) < 2 or len(choices) != len(models):
         raise ValueError("Choose at least two distinct models without duplicates.")
+    for alias in CLAUDE_ALIASES:
+        if choices.get(alias) == "claude" and any(
+                alias in re.split(r"[-./_]", name) for name in choices if name != alias):
+            raise ValueError("Choose exact model names to confirm distinct models in the same family.")
     if not spend:
         raise ValueError("Billing or overages uncertain. Obtain explicit spend authorization.")
-    report = inventory(brief)
+    report = inventory(brief, choices)
     for name, tool in choices.items():
         info = report["providers"][tool]
         if not info["eligible"] or name in (m.casefold() for m in info.get("unsupported_models", [])):

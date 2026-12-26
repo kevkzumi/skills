@@ -1,6 +1,5 @@
 """Exercise the linked beta from a separate project without live participants."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -150,6 +149,8 @@ class BakeOffTests(unittest.TestCase):
         for info in self.inventory()["providers"].values():
             self.assertEqual(info["billing"], "unknown")
             self.assertEqual(info["overages"], "unknown")
+        (self.log / "overages-disabled").touch()
+        self.assertEqual(self.inventory()["providers"]["claude"]["overages"], "disabled")
         self.env["ANTHROPIC_API_KEY"] = "sk-secret"
         (self.log / "metered").touch()
         providers = self.inventory()["providers"]
@@ -190,6 +191,24 @@ class BakeOffTests(unittest.TestCase):
         self.assertIn("spend", self.start(expected=2, spend=False)["error"])
         self.env["OPENAI_API_KEY"] = "secret"
         self.assertIn("spend", self.start(expected=2, spend=False)["error"])
+        self.assertFalse((self.log / "called").exists())
+
+    def test_alias_cannot_establish_distinctness_from_a_model_in_its_family(self):
+        self.install()
+        opus = "claude:claude-opus-5-6"
+        error = self.start(expected=2, models=(opus, "claude:OPUS"))["error"]
+        self.assertIn("exact", error)
+        self.assertFalse((self.log / "called").exists())
+        models = [opus, "claude:claude-opus-5-5", "claude:sonnet"]
+        self.assertEqual(self.start(models=models)["roster"], models)
+
+    def test_hidden_text_only_model_cannot_enter_ui_even_by_explicit_selection(self):
+        self.install()
+        (self.root / "models_cache.json").write_text(json.dumps(
+            {"models": [{"slug": "first", "visibility": "hide", "input_modalities": ["text"]}]}))
+        self.hosts()
+        self.assertNotIn("first", json.dumps(self.inventory()["providers"]))
+        self.assertIn("Ineligible", self.start(expected=2)["error"])
         self.assertFalse((self.log / "called").exists())
 
     def test_start_rechecks_eligibility_for_the_approved_workflow_no_substitution(self):

@@ -5,18 +5,26 @@ import signal
 import subprocess
 
 
+OUTPUT_FLAGS = {
+    "codex": ("--json", "--output-schema", "--output-last-message"),
+    "claude": ("--output-format", "--json-schema"),
+}
+
+
 def command(tool, flags, directory, schema, name, model):
     if tool == "codex":
         path = directory / (name + "-schema.json")
         path.write_text(json.dumps(schema))
-        command = ["codex", *flags, "--json", "--output-schema", str(path),
-                   "--output-last-message", str(directory / (name + "-last-message.json"))]
+        event_flag, schema_flag, message_flag = OUTPUT_FLAGS[tool]
+        command = [tool, *flags, event_flag, schema_flag, str(path),
+                   message_flag, str(directory / (name + "-last-message.json"))]
         if model is not None:
             command.extend(["-m", model])
         return command + ["-"]
     if tool != "claude":
         raise ValueError("Unsupported provider.")
-    command = [tool, *flags, "--output-format", "json", "--json-schema", json.dumps(schema)]
+    format_flag, schema_flag = OUTPUT_FLAGS[tool]
+    command = [tool, *flags, format_flag, "json", schema_flag, json.dumps(schema)]
     if model is not None:
         command.extend(["--model", model])
     return command
