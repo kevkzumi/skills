@@ -79,10 +79,10 @@ def unique_fields(pairs):
     return obj
 
 
-def call(tool, name, stage, prompt, schema, screenshots=()):
+def call(tool, name, stage, prompt, schema, screenshots=(), *, scratch=None):
     env = {key: value for key, value in os.environ.items()
            if key not in ("CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "PWD", "OLDPWD")}
-    with tempfile.TemporaryDirectory(prefix="bake-off-") as workspace:
+    with tempfile.TemporaryDirectory(prefix="bake-off-", dir=scratch) as workspace:
         directory = Path(workspace)
         payload = json.dumps(prompt)
         options = flags(tool)

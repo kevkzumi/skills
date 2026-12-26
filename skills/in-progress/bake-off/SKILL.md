@@ -10,6 +10,12 @@ The user chooses the problem and the final direction. You coordinate, investigat
 
 Use the [local launcher](RUNNING.md) from the target project root in any compatible harness. This beta requires a local link to the complete fork checkout. Keep the brief and other temporary material outside the project.
 
+## Resume an interrupted run
+
+For `/bake-off resume`, skip preparation and run the launcher's `resume` command without flags. It lists incomplete sessions for this project without showing entries or votes. If empty, say so. If several match, show their objectives, IDs and progress and let the user choose.
+
+Explain the selected session's completed work, responses awaiting local validation, remaining calls, models and next operation. Stop for any unresolved failures. A provider may already have charged for an interrupted call. Obtain fresh spending consent for any remaining calls, including uncertain billing or overages, then continue the selected ID using the [resume commands](RUNNING.md#resume). Keep the approved inputs and roster. If another process owns this session, let it finish.
+
 ## Prepare and approve
 
 1. Take the user's own words after `/bake-off` as the objective. Infer UI for a single static screen, written for an architecture, API or other proposal. If the objective is missing, ask for it.

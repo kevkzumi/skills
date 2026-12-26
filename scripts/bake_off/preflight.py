@@ -213,7 +213,7 @@ def inventory(brief, choices=None):
                 calls_per_model=dict(generate=1, refine=int(brief["mode"] == "ui"), judge=1))
 
 
-def authorize(brief, models, spend):
+def authorize(brief, models, spend, *, outstanding_judges=None):
     choices = {}
     for model in models:
         tool, _, name = model.partition(":")
@@ -230,13 +230,13 @@ def authorize(brief, models, spend):
     if not spend:
         raise ValueError("Billing or overages uncertain. Obtain explicit spend authorization.")
     report = inventory(brief, choices)
-    for model in models:
+    for model in models if outstanding_judges is None else outstanding_judges:
         tool, name = model.split(":")
         info = report["providers"][tool]
         if (not info["eligible"] or (tool == "agy" and name not in info["models"])
                 or name.casefold() in (m.casefold() for m in info.get("unsupported_models", []))):
             raise ValueError("Ineligible selection. Check preflight for " + tool)
-    if brief["mode"] == "ui":
+    if brief["mode"] == "ui" and outstanding_judges is None:
         report["renderer"] = visual.environment(brief)
     return dict(report, roster=models,
                 calls={phase: n * len(models) for phase, n in report["calls_per_model"].items()})

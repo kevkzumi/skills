@@ -19,8 +19,13 @@ def main():
         command.add_argument("--approve", required=command is start,
                              help="Digest of the inputs the user explicitly approved")
     start.add_argument("--model", action="append", default=[], help="Explicit provider:model choice")
-    start.add_argument("--authorize-spend", action="store_true")
+    resume = commands.add_parser("resume", allow_abbrev=False)
+    resume.add_argument("--session")
+    for command in (start, resume):
+        command.add_argument("--authorize-spend", action="store_true")
     args = parser.parse_args()
+    if args.command == "resume":
+        return session.resume(args.session, args.authorize_spend)
     package = preflight.prepare(args.brief, args.approve)
     if args.command == "start":
         package.update(preflight.authorize(package["brief"], args.model, args.authorize_spend))

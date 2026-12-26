@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from urllib.parse import quote
@@ -534,6 +535,139 @@ class BakeOffTests(unittest.TestCase):
                 self.assertEqual(list(stopped["failures"]), ["E1"])
                 self.assertNotIn("authors", stopped)
                 self.assertEqual(self.calls("judge"), [])
+
+    def test_resume_offers_only_this_projects_incomplete_sessions_without_revealing_votes(self):
+        self.install()
+        self.assertEqual(self.cli("resume")["sessions"], [])
+        self.start()
+        (self.log / "fault-judge-second").write_text("{}")
+        first = self.start(expected=2)
+        self.plan["objective"] = "Design a sync protocol"
+        second = self.start(expected=2)
+        sessions = self.cli("resume")["sessions"]
+        self.assertCountEqual([s["session"] for s in sessions], [first["session"], second["session"]])
+        for run in sessions:
+            self.assertEqual(run["completed"], {"generate": 2, "refine": 0, "judge": 1})
+            self.assertEqual(run["next"], "resolve failures")
+            self.assertEqual(run["models"], ["codex:first", "claude:second"])
+            self.assertNotRegex(json.dumps(run), "private vote|labels|authors|ballots|points|winners|SQLite")
+        self.assertIn(self.plan["objective"], [s["objective"] for s in sessions])
+        self.assertIn("session", self.cli("resume", "--authorize-spend", expected=2)["error"])
+        self.project = self.root / "other"
+        self.project.mkdir()
+        self.assertEqual(self.cli("resume")["sessions"], [])
+        self.cli("resume", "--session", first["session"], "--authorize-spend", expected=2)
+        self.assertEqual(len(self.calls("judge")), 6)
+
+    def interrupt(self, stage):
+        start = [sys.executable, self.entry, "start", "--brief", self.brief, "--approve", self.preview()["digest"],
+                 "--model", "codex:first", "--model", "claude:second", "--authorize-spend"]
+        with subprocess.Popen(start, cwd=self.project, env=dict(self.env, BLOCK=stage + "-second")) as process:
+            try:
+                deadline = time.monotonic() + 45
+                while process.poll() is None and time.monotonic() < deadline:
+                    sessions = self.cli("resume")["sessions"]
+                    if stage == "refine" and sessions:
+                        self.assertIn("pending_validation", sessions[0])
+                    if (sessions and (sessions[0]["pending_validation"] if stage == "refine"
+                                      else sessions[0]["completed"][stage]) == 1
+                            and len(list(self.log.glob(stage + "-*.json"))) == 2):
+                        active = self.cli("resume", "--session", sessions[0]["session"],
+                                          "--authorize-spend", expected=2)
+                        self.assertIn("active", active["error"])
+                        return sessions[0]
+                    time.sleep(.05)
+                self.fail("Did not observe the first accepted response")
+            finally:
+                process.kill()
+
+    def test_resume_after_killed_generation_reuses_approved_inputs_and_accepted_entry(self):
+        self.install()
+        self.env["XDG_STATE_HOME"] = str(self.root / "state")
+        run = self.interrupt("generate")
+        self.assertEqual(run["next"], "generate")
+        self.assertEqual(run["remaining"], {"generate": 1, "refine": 0, "judge": 2})
+        self.brief.unlink()
+        self.env.update(TMPDIR=str(self.root), CLAUDECODE="1")
+        args = ["resume", "--session", run["session"]]
+        self.assertIn("spend", self.cli(*args, expected=2)["error"])
+        done = self.cli(*args, "--authorize-spend")
+        self.assertEqual(done["session"], run["session"])
+        path = Path(done["json"])
+        self.assertTrue(path.is_relative_to(self.root / "state"))
+        result = json.loads(path.read_text())
+        self.assertEqual(result["authors"], {"E1": "codex:first", "E2": "claude:second"})
+        self.assertEqual(result["brief"], self.plan)
+        self.assertIn("SQLite", (path.parent / result["entries"]["E1"]["source"]).read_text())
+        calls = self.calls("generate")
+        self.assertCountEqual([c["model"] for c in calls], ["first", "second", "second"])
+        self.assertTrue(all(c["prompt"] == calls[0]["prompt"] for c in calls))
+        self.assertEqual(len(self.calls("judge")), 2)
+        self.assertEqual(len(result["attempts"]), 5)
+        self.assertEqual([a["slot"] for a in result["attempts"] if a.get("error") == "interrupted"], ["E2"])
+        self.assertFalse(any(Path(c["cwd"]).exists() for c in calls + self.calls("judge")))
+        self.assertEqual(list(self.project.iterdir()), [])
+        self.assertEqual(self.cli("resume")["sessions"], [])
+
+    def test_killed_vote_resumes_only_the_unfinished_judge_in_the_same_order(self):
+        self.install()
+        run = self.interrupt("judge")
+        self.assertEqual(run["next"], "judge")
+        self.assertEqual(run["remaining"], {"generate": 0, "refine": 0, "judge": 1})
+        self.assertNotRegex(json.dumps(run), "private vote|labels|authors|ballots|points|winners|SQLite")
+        self.assertEqual(list(self.root.rglob("results.json")), [])
+        (self.root / "codex").unlink()  # The accepted judge is unavailable in this harness.
+        args = ["resume", "--session", run["session"], "--authorize-spend"]
+        (self.log / "logged-out").touch()
+        self.assertIn("claude", self.cli(*args, expected=2)["error"])
+        self.assertEqual(len(self.calls("judge")), 2)
+        (self.log / "logged-out").unlink()
+        done = self.cli(*args)
+        result = json.loads(Path(done["json"]).read_text())
+        self.assertEqual(result["points"], {"E1": 1, "E2": 1})
+        self.assertEqual([b["judge"] for b in result["ballots"]], ["codex:first", "claude:second"])
+        self.assertEqual(len(self.calls("generate")), 2)
+        self.cli(*args, expected=2)
+        judges = self.calls("judge")
+        self.assertCountEqual([c["model"] for c in judges], ["first", "second", "second"])
+        second = [c["prompt"] for c in judges if c["model"] == "second"]
+        self.assertEqual(second[0], second[1])
+        self.assertEqual(list(second[0]["evidence"]), ["1", "2"])
+        self.assertNotIn("private vote", json.dumps(judges))
+        self.assertFalse(any(Path(c["cwd"]).exists() for c in judges))
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright Chromium")
+    def test_interrupted_refinement_keeps_the_response_waiting_for_render_and_private_draft(self):
+        self.install()
+        self.hosts()
+        run = self.interrupt("refine")
+        self.assertEqual(run["remaining"], {"generate": 0, "refine": 1, "judge": 2})
+        self.assertEqual(run["next"], "validate")
+        self.brief.unlink()
+        done = self.cli("resume", "--session", run["session"], "--authorize-spend")
+        self.assertEqual(len(self.calls("generate")), 2)
+        calls = self.calls("refine")
+        self.assertCountEqual([c["model"] for c in calls], ["first", "second", "second"])
+        second = [c for c in calls if c["model"] == "second"]
+        self.assertEqual(second[0]["hashes"], second[1]["hashes"])
+        self.assertEqual(second[0]["prompt"], second[1]["prompt"])
+        path = Path(done["json"])
+        result = json.loads(path.read_text())
+        self.assertEqual(len(result["ballots"]), 2)
+        for entry in result["entries"].values():
+            self.assertTrue((path.parent / entry["screenshot"]).read_bytes().startswith(b"\x89PNG"))
+            self.assertIn("private source", (path.parent / entry["source"]).read_text())
+        self.assertEqual(len(list(path.parent.rglob("*.png"))), 2)
+        self.assertFalse(any(Path(c["cwd"]).exists() for c in calls))
+
+    def test_resume_rejects_a_redirected_session_before_touching_the_project(self):
+        self.install()
+        result = self.start()
+        path = Path(result["json"]).parent
+        path.rename(path.with_name("other"))
+        path.symlink_to(self.project, target_is_directory=True)
+        self.cli("resume", "--session", result["session"], "--authorize-spend", expected=2)
+        self.assertEqual(list(self.project.iterdir()), [])
 
     def test_incomplete_ballot_withholds_all_results(self):
         self.install()

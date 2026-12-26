@@ -1,6 +1,6 @@
 # Running the beta
 
-Use Python 3.9+ and a full fork checkout linked by `scripts/link-skills.sh`. A copied skill folder lacks the orchestrator. Set `runner` to the absolute path of this skill's `scripts/bake-off.py` and `brief` to a private temporary JSON file outside the project. Run these commands from the target project root. Only the coordinator needs them.
+Use Python 3.9+ on macOS or Linux and a full fork checkout linked by `scripts/link-skills.sh`. A copied skill folder lacks the orchestrator. Set `runner` to the absolute path of this skill's `scripts/bake-off.py` and `brief` to a private temporary JSON file outside the project. Run these commands from the target project root. Only the coordinator needs them.
 
 ## Brief
 
@@ -74,6 +74,24 @@ Sessions stay in `$XDG_STATE_HOME/bake-off` (default `~/.local/state/bake-off`) 
 Each ballot records the judge's local label mapping alongside its ranking, reviews and nominations translated to stable entry IDs. Each review includes a critique per criterion and an idea to borrow or an explicit absence of distinctive ideas. Each criterion requires one nomination and reason.
 
 To reproduce `points`, award N minus rank for each of N entries on every ballot, starting at rank 1. For example, ABC, BCA and ABC give A and B 4 points each and C 1. A and B win jointly. Compare `first_choices` to see how judges split. The separate `criteria` counts show leaders and unanimity for each criterion.
+
+## Resume
+
+Run from the same project root using the same user-local state location. The original brief file, conversation and harness are unnecessary. Discover incomplete sessions without invoking providers.
+
+```sh
+python3 "$runner" resume
+```
+
+Use `completed`, `pending_validation`, `remaining` and `next` to explain progress. Set `id` to the chosen session ID. If calls remain, obtain fresh authorization before continuing. For local publication alone, omit the spend flag.
+
+```sh
+python3 "$runner" resume --session "$id" --authorize-spend
+```
+
+Only one process can advance a session. The launcher rechecks eligibility for outstanding work. For unfinished UI rendering, use the original Chromium version. Responses saved before interruption go through local validation without repeating the provider call. Attempts without a saved response are marked interrupted with unknown duration and may have consumed allowance. The launcher keeps the original entries, voting order and labels. Leave private session files closed.
+
+The launcher clears abandoned participant directories under `$XDG_STATE_HOME/bake-off-work` when continuing a run. Completion removes draft screenshots and keeps approved inputs, original submissions, final screenshots, votes, identities, attempts, available usage and results indefinitely. The project stays unchanged.
 
 ### Separate live smoke scenario
 

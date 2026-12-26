@@ -98,6 +98,13 @@ log_path.write_text(json.dumps(dict(prompt=prompt, model=model, cwd=os.getcwd(),
                                     screens=[struct.unpack(">II", data[16:24]) for data in images],
                                     hashes=[hashlib.sha256(data).hexdigest() for data in images],
                                     args=args, schema=schema, inherited=inherited)))
+if os.getenv("BLOCK") == f"{stage}-{model}":
+    Path("debug.log").write_text("temporary")
+    parent = os.getppid()
+    deadline = time.monotonic() + 60
+    while os.getppid() == parent and time.monotonic() < deadline:
+        time.sleep(.02)
+    sys.exit(1)
 deadline = time.monotonic() + 5
 while len(list(log.glob(stage + "-*.json"))) < int(os.getenv("EXPECT_CONCURRENT", "1")):
     if time.monotonic() > deadline:
