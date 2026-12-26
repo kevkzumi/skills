@@ -1,5 +1,8 @@
 """Offline provider CLIs for the bake-off launcher tests."""
+import base64
+import hashlib
 import json
+import struct
 import os
 import time
 from pathlib import Path
@@ -66,12 +69,34 @@ prompt = json.load(sys.stdin)
 if tool == "agy":
     assert prompt["event"] == "user"
     prompt = json.loads(prompt["message"]["content"])
+images = []
+if tool == "codex":
+    for i, arg in enumerate(args):
+        if arg == "--image":
+            path = Path(args[i + 1])
+            assert path.resolve() == Path.cwd() / f"{len(images) + 1}.png"
+            assert not path.stat().st_mode & 0o222
+            images.append(path.read_bytes())
+if tool == "claude" and "--input-format" in args:
+    assert "--verbose" in args
+    for flag in ("--input-format", "--output-format"):
+        assert args[args.index(flag) + 1] == "stream-json"
+    assert prompt["type"] == prompt["message"]["role"] == "user"
+    blocks = prompt["message"]["content"]
+    prompt = json.loads(blocks[0]["text"])
+    for block in blocks[1:]:
+        assert block["type"] == "image"
+        source = block["source"]
+        assert source["type"] == "base64" and source["media_type"] == "image/png"
+        images.append(base64.b64decode(source["data"], validate=True))
 stage = prompt["stage"]
 log_path = log / f"{stage}-{model}-{os.getpid()}.json"
 inherited = any(os.getenv(k) for k in ("CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "PWD"))
 schema = (json.loads(Path(args[args.index("--output-schema") + 1]).read_text()) if tool == "codex"
           else json.loads(args[args.index("--json-schema") + 1]))
 log_path.write_text(json.dumps(dict(prompt=prompt, model=model, cwd=os.getcwd(), tool=tool,
+                                    screens=[struct.unpack(">II", data[16:24]) for data in images],
+                                    hashes=[hashlib.sha256(data).hexdigest() for data in images],
                                     args=args, schema=schema, inherited=inherited)))
 deadline = time.monotonic() + 5
 while len(list(log.glob(stage + "-*.json"))) < int(os.getenv("EXPECT_CONCURRENT", "1")):
@@ -83,12 +108,21 @@ if stage == "judge":
     if os.getenv("PREFER_SQLITE"):
         labels.sort(key=lambda k: "SQLite" not in prompt["evidence"][k])
     criteria = prompt["brief"]["criteria"]
-    sqlite = next((k for k in labels if "SQLite" in prompt["evidence"][k]), labels[0])
+    sqlite = (next((k for k in labels if "SQLite" in prompt["evidence"][k]), labels[0])
+              if prompt["brief"]["mode"] == "written" else None)
     answer = dict(ranking=labels,
                   reviews={k: dict(critique={c: "private vote" for c in criteria},
                                    borrow="Use transactions." if k == sqlite else "None") for k in labels},
                   nominations={c: dict(choice=sqlite if c == "Resilience" else labels[0],
                                        reason="Supports offline edits.") for c in criteria})
+elif prompt.get("brief", {}).get("mode") == "ui":
+    size = {"first": 18, "second": 24, "third": 30}[model]
+    icon = prompt["brief"]["context"].split()[-1]
+    answer = dict(submission=f"""<!doctype html><html><!-- private source {model} -->
+        <style>body {{ display:none }}
+        @media (prefers-color-scheme:dark) and (prefers-reduced-motion:reduce) {{
+          body {{display:block;background:#222;color:white;font-size:{size}px}}
+        }}</style><body><h1>Hosts</h1><img src="{icon}">Oak 2 sessions<br>Pine 0</body></html>""")
 else:
     idea = {"first": "SQLite", "third": "Log"}.get(model, "Files")
     answer = dict(submission=f"Author: {model}\n## Approach\nUse {idea}.\n## Conflict resolution\nMerge.\n"
@@ -129,5 +163,7 @@ elif tool == "agy":
         result.update(status="ERROR", error="private failure")
     print(response(dict(event="result", result=result)))
 else:
+    if "--input-format" in args:
+        print('{"type":"system","subtype":"init"}')
     print(response({"type": "result", "subtype": "success", "is_error": False, "usage": usage,
                     "structured_output": answer, "modelUsage": {"resolved-" + model: {}}}))

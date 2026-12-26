@@ -29,7 +29,8 @@ def command(tool, flags, directory, schema, name, model):
     if tool != "claude":
         raise ValueError("Unsupported provider.")
     format_flag, schema_flag = OUTPUT_FLAGS[tool]
-    command = [tool, *flags, format_flag, "json", schema_flag, json.dumps(schema)]
+    output = "stream-json" if "--input-format" in flags else "json"
+    command = [tool, *flags, format_flag, output, schema_flag, json.dumps(schema)]
     if model is not None:
         command.extend(["--model", model])
     return command

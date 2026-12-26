@@ -39,7 +39,7 @@ Both commands print JSON. Exit 2 requires a correction or renewed approval. A di
 
 ## Provider checks and roster
 
-Only an approved preflight runs CLI help, login, model and quota checks in temporary directories. It sends no model prompts. Review `providers` and multiply `calls_per_model` by the proposed roster size. Two written participants need two generations and two judgments. UI adds two private refinements. Optional synthesis costs one separate call. A transient retry can add one more call per affected operation.
+Only an approved preflight runs CLI help, login, model and quota checks in temporary directories. It sends no model prompts. Review `providers` and multiply `calls_per_model` by the proposed roster size. Two participants need two generations and two judgments. Optional synthesis costs one separate call. A transient retry can add one more call per affected operation.
 
 - Codex reads suggestions from the local model cache. Claude Code suggestions come from CLI help. Account availability remains unknown. Use exact names where possible and explain any aliases. Check the model's capabilities independently before relying on an advertised attachment route. A text-only model can still enter a written competition.
 - Google Antigravity (`agy`) requires a successful `agy usage --json` and an exact ID from `agy models`. Explain that account quota can change and is separate from token usage reported per turn. The inventory checks for key and cloud billing exposure and reads `useG1Credits` from [CLI settings](https://antigravity.google/docs/cli/reference/). When enabled, requests can use AI credits after quota runs out. Missing or unreadable values stay unknown. Do not change account settings.
@@ -55,15 +55,19 @@ python3 "$runner" start --brief "$brief" --approve "$digest" --model "$first" --
 
 The command rechecks the approved package and eligibility. On exit 2, resolve the reported issue and reconfirm any changed selection or spending before trying again.
 
-## Written runs
+## Running and comparing entries
 
 `start` launches one generation per model in parallel (15 minutes each). A written entry must fill each approved Markdown heading in order. After all entries freeze, one fresh judge per model votes in parallel (10 minutes each). Three models use six calls.
 
-The launcher shuffles the entries once and rotates them so each appears once in every position. Each judge sees anonymous copies via the prompt only. Labels are local to that judge. The launcher saves the private order and mappings before dispatch. Keep the original files and private mappings out of any follow-up prompts.
+For UI, use a Python environment with Playwright and its Chromium installed. In that environment the setup commands are `python3 -m pip install playwright` and `python3 -m playwright install chromium`. The launcher checks that Chromium starts before dispatch. A UI entry is one complete HTML document with inline CSS and embedded assets. Web screens and native app representations use the same renderer.
+
+Chromium captures the agreed viewport at 1x with the chosen appearance, the same local fonts, reduced motion, US English and UTC. JavaScript and service workers are off. The renderer serves the HTML from memory, blocks external loads, waits for fonts and captures a PNG with animations disabled. A blank viewport, a failed render or a static contract violation blocks judging.
+
+The launcher shuffles the entries once and rotates them so each appears once in every position. Each judge receives an anonymous copy of every proposal in the prompt or every screenshot as a numbered attachment. Codex receives read-only PNG copies. Claude Code receives inline PNG blocks through streaming JSON. Judges get no HTML, author mapping or other ballots. Labels are local to that judge. The launcher saves the private order and mappings before dispatch. Keep the original files and private mappings out of any follow-up prompts.
 
 The launcher uses fresh temporary directories, strips session markers and requests read-only Codex execution with shell, integrations, memory and web search disabled. Claude Code runs with safe and restricted modes, empty tools and MCP configuration, and session persistence off. Antigravity takes one streamed prompt per embedded server process with no resume, plan mode, a terminal sandbox, disabled slash commands, strict review and session-only [deny rules](https://antigravity.google/docs/permissions/) for files, commands, URLs and MCP. A tool step or a denied-action notice can invalidate a turn even on exit zero. No CLI flag here guarantees suppression of global context, history retention or managed integrations. A separate directory cannot guarantee read isolation. Provider enforcement, managed settings and retention may vary. Share only safe material. Writing style or indirect references can still suggest authorship.
 
-Sessions stay in `$XDG_STATE_HOME/bake-off` (default `~/.local/state/bake-off`) by project and ID. Keep this location and the temporary directory outside the project. On completion, `json` points to the full result. Resolve original submission paths relative to that file.
+Sessions stay in `$XDG_STATE_HOME/bake-off` (default `~/.local/state/bake-off`) by project and ID. Keep this location and the temporary directory outside the project. On completion, `json` points to the full result. Resolve each entry’s `source` and optional `screenshot` relative to that file. Inspect HTML as text. Use the frozen screenshots for visual comparison.
 
 Each ballot records the judge's local label mapping alongside its ranking, reviews and nominations translated to stable entry IDs. Each review includes a critique per criterion and an idea to borrow or an explicit absence of distinctive ideas. Each criterion requires one nomination and reason.
 
@@ -106,3 +110,45 @@ PYTHON
 ```
 
 3. Check image support again when the CLI changes. Current streaming input rejects non-text blocks. If a documented image route becomes available, use the same restrictions and attach a synthetic PNG of a red circle on white with a neutral filename. Ask for its shape and color without hints. In a separate fresh judging call, also attach a blue triangle on white and ask for both descriptions in order. Reverse the order and verify that the answers follow it. Record version, model, errors and results for each phase separately. Keep UI disabled until both routes work with restricted access and the launcher supports them.
+
+### Separate live image-ingestion smoke check
+
+Only offline stand-ins and local Chromium exercised the UI flow during development. CLI flags alone leave real image ingestion unknown. This manual check consumes model usage.
+
+1. Use a disposable project with synthetic data and no secrets. Preview and approve a UI brief as above, check authentication, capability and billing, and record CLI versions. For each explicitly chosen, eligible Codex or Claude Code model, obtain separate consent for the two diagnostic calls below. Stop if any check or consent is missing.
+2. Set `choice` to the approved `provider:MODEL`. The probe renders two random codes locally and uses the restricted participant transport. The codes appear only in pixels. It requests both codes in order, then reverses the images in a fresh call.
+
+```sh
+python3 -B - "$runner" "$choice" <<'PYTHON'
+from pathlib import Path
+import secrets
+import sys
+import tempfile
+
+runner, choice = sys.argv[1:]
+sys.path.insert(0, str(Path(runner).resolve().parents[4] / "scripts"))
+from bake_off import participants, visual
+
+tool, name = choice.split(":")
+schema = participants.object_schema(dict(codes=participants.TEXT_SCHEMA))
+prompt = dict(instructions="Read the two six-digit codes in attachment order, separated by one space. No tools.")
+with tempfile.TemporaryDirectory() as temp:
+    codes = [str(n) for n in secrets.SystemRandom().sample(range(100000, 1000000), 2)]
+    images = []
+    for i, code in enumerate(codes):
+        html = f'<html><body style="font:72px monospace">{code}</body></html>'
+        feedback, png = visual.capture(html, dict(viewport=[400, 130], appearance="light"))
+        if feedback["errors"]:
+            sys.exit(str(feedback))
+        path = Path(temp) / f"{i}.png"
+        path.write_bytes(png)
+        images.append(path)
+    for order in ([0, 1], [1, 0]):
+        result, metadata = participants.call(tool, name, "judge", prompt, schema, [images[i] for i in order])
+        print(metadata)
+        if result != {"codes": " ".join(codes[i] for i in order)}:
+            sys.exit("Image ingestion or order unverified.")
+PYTHON
+```
+
+3. Record both outcomes, requested and resolved identities, and usage if available. On failure keep the route unverified. With fresh consent for a full run, follow the normal UI workflow with the fictional Hosts screen. Check the frozen dimensions, structured ballots and label rotations against the saved images after completion. Record unknowns separately from observed behavior.

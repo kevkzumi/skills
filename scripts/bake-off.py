@@ -24,8 +24,7 @@ def main():
     package = preflight.prepare(args.brief, args.approve)
     if args.command == "start":
         package.update(preflight.authorize(package["brief"], args.model, args.authorize_spend))
-        if package["brief"]["mode"] == "written":
-            return session.start(package)
+        return session.start(package)
     elif package["approved"]:
         package.update(preflight.inventory(package["brief"]))
     return package

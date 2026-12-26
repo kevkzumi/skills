@@ -1,4 +1,5 @@
 """Fresh structured calls using only approved prompts and anonymous evidence."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,10 @@ def request(state, stage, task):
     if stage == "judge":
         labels = task["labels"]
         prompt["instructions"] = state["judge_instructions"]
-        prompt["evidence"] = {label: state["entries"][key]["proposal"] for label, key in labels.items()}
+        if state["brief"]["mode"] == "ui":
+            prompt["evidence"] = list(labels)
+        else:
+            prompt["evidence"] = {label: state["entries"][key]["proposal"] for label, key in labels.items()}
         choice = dict(TEXT_SCHEMA, enum=list(labels))
         criteria = state["brief"]["criteria"]
         critiques = object_schema(dict.fromkeys(criteria, TEXT_SCHEMA))
@@ -60,17 +64,37 @@ def unique_fields(pairs):
     return obj
 
 
-def call(tool, name, stage, prompt, schema):
+def call(tool, name, stage, prompt, schema, screenshots=()):
     env = {key: value for key, value in os.environ.items()
            if key not in ("CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "PWD", "OLDPWD")}
     with tempfile.TemporaryDirectory(prefix="bake-off-") as workspace:
         directory = Path(workspace)
-        command = provider_cli.command(tool, flags(tool), directory, schema, "response", name)
-        status, out, err = provider_cli.run(command, directory, json.dumps(prompt), TIMEOUT[stage], env=env)
+        payload = json.dumps(prompt)
+        options = flags(tool)
+        if screenshots and tool == "codex":
+            for index, screenshot in enumerate(screenshots, 1):
+                path = directory / f"{index}.png"
+                path.write_bytes(screenshot.read_bytes())
+                path.chmod(0o400)
+                options.extend(["--image", str(path)])
+        elif screenshots and tool == "claude":
+            content = [dict(type="text", text=payload)]
+            for screenshot in screenshots:
+                data = base64.b64encode(screenshot.read_bytes()).decode()
+                content.append(dict(type="image", source=dict(type="base64", media_type="image/png", data=data)))
+            payload = json.dumps(dict(type="user", message=dict(role="user", content=content))) + "\n"
+            options.extend(["--input-format", "stream-json", "--verbose"])
+        elif screenshots:
+            raise ValueError("Unsupported image input.")
+        command = provider_cli.command(tool, options, directory, schema, "response", name)
+        status, out, err = provider_cli.run(command, directory, payload, TIMEOUT[stage], env=env)
         if status is None:
             raise provider_cli.ProviderError("Timeout.")
         if status != 0 and tool != "agy":
             raise ValueError("Provider failure.")
+        if tool == "claude" and screenshots:
+            # The last stream event carries the same result envelope as JSON output.
+            out = out.strip().rpartition("\n")[2]
         answer, metadata = provider_cli.parse(tool, out, directory, "response", name,
                                              object_pairs_hook=unique_fields if stage == "judge" else None)
         # Headless Antigravity may soft-deny an action and still exit successfully.

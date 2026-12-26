@@ -1,4 +1,6 @@
 """Exercise the linked beta from a separate project without live participants."""
+import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -26,6 +28,8 @@ class BakeOffTests(unittest.TestCase):
         link.symlink_to(SKILL, target_is_directory=True)
         self.entry = link / "scripts/bake-off.py"
         self.env = dict(PATH=str(self.root), HOME=str(self.root))
+        if "PLAYWRIGHT_BROWSERS_PATH" in os.environ:
+            self.env["PLAYWRIGHT_BROWSERS_PATH"] = os.environ["PLAYWRIGHT_BROWSERS_PATH"]
         self.brief = self.root / "brief.json"
         self.plan = dict(mode="written", objective="How should a notes app sync across devices?",
                          capabilities="Offline edits and conflict recovery", constraints="One server",
@@ -85,7 +89,7 @@ class BakeOffTests(unittest.TestCase):
         self.plan = dict(mode="ui", objective="Redesign the SSH Hosts screen",
                          capabilities="Find a host and open a session", constraints="One macOS window",
                          latitude="Choose hierarchy and navigation", criteria=["Density", "Clarity"],
-                         context="Icon asset: data:image/svg+xml,%3Csvg%2F%3E",
+                         context="Icon asset: data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%3E%3C/svg%3E",
                          state="Oak selected", appearance="dark", viewport=[1280, 800],
                          dataset=[{"host": "oak", "sessions": 2}, {"host": "pine", "sessions": 0}])
 
@@ -120,7 +124,7 @@ class BakeOffTests(unittest.TestCase):
         self.assertEqual(report["calls_per_model"], {"generate": 1, "refine": 0, "judge": 1})
         self.assertEqual(report["optional_synthesis_calls"], 1)
         self.hosts()
-        self.assertEqual(self.inventory()["calls_per_model"], {"generate": 1, "refine": 1, "judge": 1})
+        self.assertEqual(self.inventory()["calls_per_model"], {"generate": 1, "refine": 0, "judge": 1})
 
     def install(self, *extra):
         self.log = self.root / "log"
@@ -295,15 +299,45 @@ class BakeOffTests(unittest.TestCase):
         self.assertIn("claude", self.start(expected=2, models=("codex:other", "claude:second"))["error"])
         self.assertFalse((self.log / "called").exists())
 
-    def test_confirmed_roster_preserves_each_selection_and_counts_calls(self):
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright Chromium")
+    def test_hosts_shares_only_the_approved_brief_and_balanced_frozen_pngs_with_judges(self):
         self.install()
         self.hosts()
         models = ["claude:second", "codex:first", "codex:third"]
-        confirmed = self.start(models=models)
-        self.assertEqual(confirmed["roster"], models)
-        self.assertEqual(confirmed["calls"], {"generate": 3, "refine": 3, "judge": 3})
-        self.assertEqual(confirmed["optional_synthesis_calls"], 1)
-        self.assertFalse((self.log / "called").exists())
+        preview = self.preview()
+        done = self.start(models=models)
+        self.assertEqual(done["stage"], "complete")
+        path = Path(done["json"])
+        result = json.loads(path.read_text())
+        self.assertEqual(list(result["authors"].values()), models)
+        self.assertEqual(result["points"], dict(E1=3, E2=3, E3=3))
+        self.assertEqual(len(result["ballots"]), 3)
+        hashes = {}
+        for key, entry in result["entries"].items():
+            source = (path.parent / entry["source"]).read_text()
+            self.assertIn("private source " + entry["model"].split(":")[1], source)
+            png = (path.parent / entry["screenshot"]).read_bytes()
+            self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+            for metadata in (b"tEXt", b"iTXt", b"zTXt", b"eXIf"):
+                self.assertNotIn(metadata, png)
+            hashes[key] = hashlib.sha256(png).hexdigest()
+        self.assertEqual(len(set(hashes.values())), 3)
+        generators, judges = self.calls("generate"), self.calls("judge")
+        for group in (generators, judges):
+            self.assertCountEqual([call["model"] for call in group], ["first", "second", "third"])
+        for call in generators:
+            self.assertEqual(call["prompt"], dict(stage="generate", brief=self.plan,
+                                                  instructions=preview["instructions"]))
+        for call in judges:
+            self.assertEqual(call["screens"], [[1280, 800]] * 3)
+            self.assertEqual(call["prompt"], dict(stage="judge", brief=self.plan, evidence=["1", "2", "3"],
+                                                  instructions=preview["judge_instructions"]))
+            self.assertNotRegex(json.dumps(call), "private source|<html>|private vote")
+            model = call["tool"] + ":" + call["model"]
+            ballot = next(b for b in result["ballots"] if b["judge"] == model)
+            self.assertEqual(call["hashes"], [hashes[key] for key in ballot["labels"].values()])
+        for index in range(3):
+            self.assertCountEqual([c["hashes"][index] for c in judges], hashes.values())
 
     def calls(self, stage):
         return [json.loads(path.read_text()) for path in sorted(self.log.glob(stage + "-*.json"))]
@@ -557,3 +591,20 @@ class BakeOffTests(unittest.TestCase):
         self.start()
         for judge in self.calls("judge"):
             self.assertIn(source, judge["prompt"]["evidence"].values())
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright Chromium")
+    def test_unrenderable_or_visually_blank_hosts_cannot_enter_the_vote(self):
+        self.install()
+        self.hosts()
+        for name, source in [
+            ("first", '<html><body><div style="opacity:0">Invisible</div></body></html>'),
+            ("second", '<html><img src="data:image/png;base64,broken"></html>'),
+            ("third", 'Here is the design'),
+        ]:
+            (self.log / ("fault-generate-" + name)).write_text(json.dumps(dict(submission=source)))
+        stopped = self.start(expected=2, models=("codex:first", "claude:second", "codex:third"))
+        self.assertCountEqual(stopped["failures"], ["E1", "E2", "E3"])
+        self.assertIn("Empty", stopped["failures"]["E1"])
+        self.assertIn("Missing", stopped["failures"]["E2"])
+        self.assertIn("HTML", stopped["failures"]["E3"])
+        self.assertFalse(self.calls("judge"))

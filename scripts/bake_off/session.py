@@ -11,7 +11,7 @@ import uuid
 
 import provider_cli
 
-from . import participants, preflight, voting
+from . import participants, preflight, visual, voting
 
 
 def root():
@@ -90,6 +90,14 @@ def accept(directory, state, key, task, answer, identity):
             or not isinstance(answer["submission"], str)):
         raise ValueError("Missing submission.")
     source = answer["submission"]
+    if state["brief"]["mode"] == "ui":
+        feedback, png = visual.capture(source, state["brief"])
+        if feedback["errors"]:
+            raise ValueError(" ".join(feedback["errors"]))
+        task.update(source=key + ".html.txt", screenshot=key + ".png")
+        (directory / task["source"]).write_text(source, encoding="utf-8")
+        (directory / task["screenshot"]).write_bytes(png)
+        return
     proposal = anonymize(source, identity)
     validate_proposal(proposal, state["brief"]["sections"])
     task["proposal"] = proposal
@@ -108,7 +116,10 @@ def phase(directory, state, tasks):
             attempt = dict(provider_cli.identity(tool, name), slot=key, stage=stage, usage=None,
                            started=time.time())
             state["attempts"].append(attempt)
-            future = pool.submit(participants.call, tool, name, stage, prompt, schema)
+            images = []
+            if stage == "judge" and state["brief"]["mode"] == "ui":
+                images = [directory / state["entries"][entry]["screenshot"] for entry in task["labels"].values()]
+            future = pool.submit(participants.call, tool, name, stage, prompt, schema, images)
             running[future] = attempt
         for future in as_completed(running):
             attempt = running[future]
