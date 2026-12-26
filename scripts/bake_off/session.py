@@ -92,16 +92,16 @@ def accept(directory, state, key, task, answer, identity):
         if state["stage"] == "generate":
             task["original"] = source
             if png:
-                task["draft"] = key + "-initial.png"
-                (directory / task["draft"]).write_bytes(png)
+                task["initial_screenshot"] = key + "-initial.png"
+                (directory / task["initial_screenshot"]).write_bytes(png)
             return
         if feedback["errors"]:
             raise ValueError(" ".join(feedback["errors"]))
         task.update(source=key + ".html.txt", screenshot=key + ".png")
         (directory / task["source"]).write_text(source, encoding="utf-8")
         (directory / task["screenshot"]).write_bytes(png)
-        if "draft" in task:
-            (directory / task.pop("draft")).unlink(missing_ok=True)
+        if "initial_screenshot" in task:
+            (directory / task.pop("initial_screenshot")).unlink(missing_ok=True)
         del task["original"]
         return
     if not isinstance(source, str) or len(answer) != 1:
@@ -127,8 +127,8 @@ def phase(directory, state, tasks):
             images = []
             if stage == "judge" and state["brief"]["mode"] == "ui":
                 images = [directory / state["entries"][entry]["screenshot"] for entry in task["labels"].values()]
-            elif stage == "refine" and "draft" in task:
-                images = [directory / task["draft"]]
+            elif stage == "refine" and "initial_screenshot" in task:
+                images = [directory / task["initial_screenshot"]]
             future = pool.submit(participants.call, tool, name, stage, prompt, schema, images)
             running[future] = attempt
         for future in as_completed(running):
