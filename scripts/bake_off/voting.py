@@ -31,7 +31,7 @@ def tally(authors, slots):
         ranking = [labels[label] for label in ballot["ranking"]]
         points[ranking[0]] += 1
         ballots.append(dict(judge=slot["judge"], ranking=ranking, labels=labels,
-                            reviews={labels[key]: value for key, value in ballot["reviews"].items()}))
+                            reviews={labels[label]: review for label, review in ballot["reviews"].items()}))
     high = max(points.values())
     winners = [key for key, score in points.items() if score == high]
     return dict(points=points, winners=winners, ballots=ballots)

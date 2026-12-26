@@ -15,6 +15,8 @@ if args == (["exec", "--help"] if tool == "codex" else ["--help"]):
           "--disable-slash-commands --no-session-persistence --print --ignore-user-config "
           "--ignore-rules --no-read-memories --no-subagents --ephemeral --skip-git-repo-check "
           "--web-search --sandbox --verbose 'opus' 'sonnet'")
+    if not (log / "no-disable").exists():
+        print("--disable")
     if not (log / "no-json").exists():
         print("--json")
     if not (log / "no-image").exists():

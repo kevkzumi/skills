@@ -2,17 +2,16 @@
 import json
 import os
 from pathlib import Path
-import re
 import tempfile
 
 import provider_cli
 
 
 TIMEOUT = dict(generate=900, judge=600)
-TEXT = {"type": "string"}
+TEXT_SCHEMA = {"type": "string"}
 
 
-def record(properties):
+def object_schema(properties):
     return dict(type="object", properties=properties, required=list(properties), additionalProperties=False)
 
 
@@ -22,11 +21,11 @@ def request(state, stage, task):
         labels = task["labels"]
         prompt["instructions"] = state["judge_instructions"]
         prompt["evidence"] = {label: state["entries"][key]["proposal"] for label, key in labels.items()}
-        choice = dict(TEXT, enum=list(labels))
-        return prompt, record(dict(ranking=dict(type="array", items=choice),
-                                   reviews=record(dict.fromkeys(labels, TEXT))))
+        choice = dict(TEXT_SCHEMA, enum=list(labels))
+        reviews = object_schema(dict.fromkeys(labels, TEXT_SCHEMA))
+        return prompt, object_schema(dict(ranking=dict(type="array", items=choice), reviews=reviews))
     prompt["instructions"] = state["instructions"]
-    return prompt, record(dict(submission=TEXT))
+    return prompt, object_schema(dict(submission=TEXT_SCHEMA))
 
 
 def flags(tool):
@@ -36,14 +35,13 @@ def flags(tool):
         return ["-a", "never", *[arg for name in disabled for arg in ("--disable", name)],
                 "exec", "--ignore-user-config", "--ignore-rules", "--no-read-memories",
                 "--no-subagents", "--web-search", "disabled", "--ephemeral", "--skip-git-repo-check",
-                "-s", "read-only"]
+                "--sandbox", "read-only"]
     return ["--print", "--safe-mode", "--restricted", "--tools", "", "--strict-mcp-config",
             "--mcp-config", '{"mcpServers":{}}', "--disable-slash-commands", "--no-session-persistence",
             "--permission-mode", "dontAsk"]
 
 
-def call(model, stage, prompt, schema):
-    tool, name = model.split(":")
+def call(tool, name, stage, prompt, schema):
     env = {key: value for key, value in os.environ.items()
            if key not in ("CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "PWD", "OLDPWD")}
     with tempfile.TemporaryDirectory(prefix="bake-off-") as workspace:
@@ -53,21 +51,3 @@ def call(model, stage, prompt, schema):
         if status != 0:
             raise ValueError("Timeout." if status is None else "Provider failure.")
         return provider_cli.parse(tool, out, directory, "response", name)
-
-
-def anonymize(source, sections):
-    text = re.sub(r"\A---\s*\n.*?\n---\s*\n", "", source.strip(), flags=re.S)
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-    text = re.sub(r"(?im)^[ \t*_#>]*(?:(?:author|model|provider)[*_ \t]*:|"
-                  r"(?:generated|written|submitted|authored|prepared) by\b|by [\w ._/-]+[*_]*$).*",
-                  "", text).strip()
-    headings = list(re.finditer(r"(?m)^ {0,3}##[ \t]+(.*)$", text))
-    if not text.startswith("## ") or [m[1].strip() for m in headings] != sections:
-        raise ValueError("Expected the approved Markdown headings.")
-    for i, heading in enumerate(headings):
-        end = headings[i + 1].start() if i + 1 < len(headings) else len(text)
-        if not text[heading.end():end].strip():
-            raise ValueError("Empty proposal section.")
-    if re.search(r"(?m)^ {0,3}#[ \t]+", text):
-        raise ValueError("Unexpected proposal title.")
-    return text
