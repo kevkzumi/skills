@@ -1,11 +1,10 @@
 """Dispatch the requested review axes over a frozen implementation snapshot."""
 from concurrent.futures import ThreadPoolExecutor
 import json
-import os
 from pathlib import Path
-import signal
 import subprocess
 
+import provider_cli
 from . import providers
 
 
@@ -28,27 +27,17 @@ COMMON = ("The complete patch is at scope.diff_file, relative to this working di
 
 def execute(author, axis, prompt, directory, timeout, model=None):
     (directory / (axis + "-input.json")).write_text(json.dumps(prompt, indent=2))
-    identity = {"axis": axis, "complete": False,
-                "tool": "codex" if author == "claude" else "claude",
-                "requested_model": model if model is not None else "configured default",
-                "resolved_models": [], "model_identity": "unknown"}
+    identity = dict(provider_cli.identity("codex" if author == "claude" else "claude", model),
+                    axis=axis, complete=False)
     try:
         command = providers.command(author, directory, axis, model, timeout)
-        process = subprocess.Popen(command, cwd=directory, stdin=subprocess.PIPE,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   text=True, start_new_session=True)
-        try:
-            stdout, stderr = process.communicate(json.dumps(prompt), timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            stdout, stderr = process.communicate()
-            (directory / (axis + "-stdout.txt")).write_text(stdout)
-            (directory / (axis + "-stderr.txt")).write_text(stderr)
-            return dict(identity, error="Reviewer timed out.")
+        status, stdout, stderr = provider_cli.run(command, directory, json.dumps(prompt), timeout)
         (directory / (axis + "-stdout.txt")).write_text(stdout)
         (directory / (axis + "-stderr.txt")).write_text(stderr)
-        if process.returncode:
-            return dict(identity, error="Reviewer exited with status {}. See captured stderr.".format(process.returncode))
+        if status is None:
+            return dict(identity, error="Reviewer timed out.")
+        if status:
+            return dict(identity, error="Reviewer exited with status {}. See captured stderr.".format(status))
         return providers.parse(stdout, axis, author, directory, model)
     except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
         return dict(identity, error=str(error))

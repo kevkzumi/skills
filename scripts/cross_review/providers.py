@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 
+import provider_cli
+
 
 AXES = ("standards", "spec", "reuse")
 VERIFY = "verify"
@@ -79,25 +81,18 @@ def command(author, directory=None, axis=None, model=None, timeout=30):
             raise ValueError("Invalid Codex MCP configuration response; review is blocked.") from None
         for server in servers:
             flags.extend(["-c", "mcp_servers." + json.dumps(server["name"]) + ".enabled=false"])
-        schema = directory / (axis + "-schema.json")
-        schema.write_text(json.dumps(report_schema(axis)))
-        result = ["codex", "-a", "never", *flags, "exec", "-C", str(directory), "-s", "read-only",
-                  "--ephemeral", "--skip-git-repo-check", "--json", "--output-schema", str(schema),
-                  "--output-last-message", str(directory / (axis + "-last-message.json"))]
-        if model is not None:
-            result.extend(["-m", model])
-        return result + ["-"]
+        flags = ["-a", "never", *flags, "exec", "-C", str(directory), "-s", "read-only",
+                 "--ephemeral", "--skip-git-repo-check"]
+        return provider_cli.command("codex", flags, directory, report_schema(axis), axis, model)
     if author != "codex":
         raise ValueError("Unsupported author; no same-tool fallback is permitted.")
-    result = ["claude", "--print", "--safe-mode", "--no-session-persistence",
+    flags = ["--print", "--safe-mode", "--no-session-persistence",
               "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep",
               "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
               "--settings", '{"disableAllHooks":true}', "--disable-slash-commands",
               "--permission-mode", "dontAsk", "--permission-prompts", "none",
-              "--output-format", "json", "--json-schema", json.dumps(report_schema(axis))]
-    if model is not None:
-        result.extend(["--model", model])
-    return result
+              "--output-format", "json"]
+    return provider_cli.command("claude", flags, directory, report_schema(axis), axis, model)
 
 
 def validate_report(report, axis):
@@ -118,27 +113,8 @@ def validate_report(report, axis):
 
 
 def parse(stdout, axis, author="codex", directory=None, model=None):
-    resolved_models = []
-    if author == "claude":
-        events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
-        if (not events or not all(isinstance(event, dict) for event in events)
-                or not any(event.get("type") == "turn.completed" for event in events)
-                or any(event.get("type") in ("error", "turn.failed") for event in events)):
-            raise ValueError("Codex did not return a successful completed turn.")
-        report = json.loads((directory / (axis + "-last-message.json")).read_text())
-        # Codex JSON events currently do not expose a verified resolved model identity.
-        tool = "codex"
-    else:
-        envelope = json.loads(stdout)
-        if (not isinstance(envelope, dict) or envelope.get("type") != "result"
-                or envelope.get("subtype") != "success" or envelope.get("is_error") is not False):
-            raise ValueError("Reviewer did not return a successful result envelope.")
-        report = envelope.get("structured_output")
-        usage = envelope.get("modelUsage", {})
-        if isinstance(usage, dict):
-            resolved_models = [name for name in usage if isinstance(name, str) and name.strip()]
-        tool = "claude"
+    tool = "codex" if author == "claude" else "claude"
+    report, metadata = provider_cli.parse(tool, stdout, directory, axis, model)
     validate_report(report, axis)
-    report.update(tool=tool, requested_model=model if model is not None else "configured default",
-                  resolved_models=resolved_models, model_identity="verified" if resolved_models else "unknown")
+    report.update(metadata)
     return report

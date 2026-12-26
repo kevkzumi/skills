@@ -54,9 +54,12 @@ if mode == "timeout":
     time.sleep(5)
 if mode == "turn-failed":
     print(json.dumps({"type": "turn.failed", "error": {"message": "incomplete"}}))
-pathlib.Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(report))
+message = json.dumps(report)
+if mode == "duplicate-field":
+    message = '{"complete": false, ' + message[1:]
+pathlib.Path(args[args.index("--output-last-message") + 1]).write_text(message)
 print(json.dumps({"type": "thread.started", "thread_id": "test-thread"}))
-print(json.dumps({"type": "turn.completed", "usage": {}}))
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 51}}))
 '''
 
 
@@ -87,6 +90,7 @@ class ProviderHandoffTests(unittest.TestCase):
             self.assertEqual(report["requested_model"], "configured default")
             self.assertEqual(report["resolved_models"], [])
             self.assertEqual(report["model_identity"], "unknown")
+            self.assertEqual(report["usage"], {"input_tokens": 51})
             capture = json.loads((self.log / (axis + ".json")).read_text())
             self.assertEqual(capture["files"], {"existing.txt": "implementation\n"})
             args = capture["args"]
@@ -181,7 +185,7 @@ class ProviderHandoffTests(unittest.TestCase):
         self.use_claude_author()
         (self.repo / "existing.txt").write_text("before\n")
         for mode in ("authentication", "model-unavailable", "missing-result", "incomplete", "wrong-axis",
-                     "contradiction", "turn-failed", "timeout", "mcp-discovery-failure", "invalid-mcp"):
+                     "contradiction", "turn-failed", "duplicate-field", "timeout", "mcp-discovery-failure", "invalid-mcp"):
             with self.subTest(mode=mode):
                 self.session = self.root / ("review-" + mode)
                 self.begin()

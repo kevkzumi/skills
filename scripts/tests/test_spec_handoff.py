@@ -1,30 +1,21 @@
 """Full-spec handoff through the beta entrypoint, with real Git and stand-in CLIs."""
 import json
 from pathlib import Path
-import subprocess
-import sys
 import unittest
 
 import test_cross_review as fixture
 import test_providers as providers
 
 
-ENTRY = Path(__file__).resolve().parents[2] / 'skills/in-progress/implement-spec-cross-review/scripts/review.py'
-
-
 class SpecHandoffTests(unittest.TestCase):
+    skill = "implement-spec-cross-review"
     setUp = fixture.HandoffTests.setUp
+    run_cli = fixture.HandoffTests.run_cli
     git = fixture.HandoffTests.git
     begin = fixture.HandoffTests.begin
     review = fixture.HandoffTests.review
     record_steps = fixture.HandoffTests.record_steps
     use_claude_author = providers.ProviderHandoffTests.use_claude_author
-
-    def run_cli(self, *args, expected=0):
-        result = subprocess.run([sys.executable, str(ENTRY), *args], env=self.env,
-                                capture_output=True, text=True)
-        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-        return json.loads(result.stdout)
 
     def test_full_spec_cannot_complete_with_a_missing_parent_spec(self):
         self.begin()
