@@ -251,7 +251,6 @@ class BakeOffTests(unittest.TestCase):
         done = self.start()
         self.assertEqual(done["stage"], "complete")
         generators, judges = self.calls("generate"), self.calls("judge")
-        self.assertEqual((len(generators), len(judges)), (2, 2))
         for phase in (generators, judges):
             self.assertCountEqual([call["model"] for call in phase], ["first", "second"])
         for call in generators:

@@ -17,7 +17,7 @@ def record(properties):
 
 
 def request(state, stage, task):
-    prompt = dict(stage=stage, brief=state["brief"], instructions=state["instructions"])
+    prompt = dict(stage=stage, brief=state["brief"])
     if stage == "judge":
         labels = task["labels"]
         prompt["instructions"] = state["judge_instructions"]
@@ -25,6 +25,7 @@ def request(state, stage, task):
         choice = dict(TEXT, enum=list(labels))
         return prompt, record(dict(ranking=dict(type="array", items=choice),
                                    reviews=record(dict.fromkeys(labels, TEXT))))
+    prompt["instructions"] = state["instructions"]
     return prompt, record(dict(submission=TEXT))
 
 
