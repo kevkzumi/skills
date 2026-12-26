@@ -12,7 +12,7 @@ if args == (["exec", "--help"] if tool == "codex" else ["--help"]):
           "--safe-mode --restricted --tools --strict-mcp-config --mcp-config --permission-mode "
           "--disable-slash-commands --no-session-persistence --print --ignore-user-config "
           "--ignore-rules --no-read-memories --no-subagents --ephemeral --skip-git-repo-check "
-          "--web-search --sandbox --disable --verbose 'opus' 'sonnet'")
+          "--web-search --sandbox --verbose 'opus' 'sonnet'")
     if not (log / "no-json").exists():
         print("--json")
     if not (log / "no-image").exists():

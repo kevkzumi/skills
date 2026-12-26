@@ -81,8 +81,7 @@ def probe(tool, *args):
             code, stdout, stderr = provider_cli.run([tool, *args], cwd, "", 12)
             return code, stdout or stderr
     except (OSError, UnicodeError):
-        pass
-    return None, ""
+        return None, ""
 
 
 def codex_models():
