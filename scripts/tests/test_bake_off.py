@@ -574,12 +574,193 @@ class BakeOffTests(unittest.TestCase):
         self.assertGreaterEqual(markdown.count("\n    " + link), 3)
         self.assertNotIn('href="https:', html)
 
+    def test_synthesis_requires_completed_results_valid_entries_and_fresh_consent(self):
+        self.install("agy")
+        bad = self.log / "fault-judge-second"
+        bad.write_text("{}")
+        paused = self.start(expected=2)
+        cmd = ["synthesize", "--session", paused["session"]]
+        self.assertIn("complete", self.cli(*cmd, "--preflight", expected=2)["error"])
+        self.cli("resume", "--session", paused["session"], "--replace", "E2", "agy:third",
+                 "--authorize-spend")
+        self.brief.unlink()
+        report = self.cli(*cmd, "--preflight")
+        self.assertTrue(report["providers"]["claude"]["eligible"])
+        self.assertEqual(report["optional_synthesis_calls"], 1)
+        selection = [*cmd, "--base", "E2", "--ideas", "Use transactions.", "--instructions", ""]
+        for extra in ([], ["--model", "claude:auto"], ["--model", "agy:missing"],
+                      ["--model", "codex:first", "--include", "E2"],
+                      ["--model", "codex:first", "--include", "E3"]):
+            self.cli(*selection, *extra, "--authorize-spend", expected=2)
+        self.assertIn("spend", self.cli(*selection, "--model", "claude:second", expected=2)["error"])
+        (self.log / "logged-out").touch()
+        denied = self.cli(*selection, "--model", "claude:second", "--authorize-spend", expected=2)
+        self.assertIn("Ineligible", denied["error"])
+        self.assertFalse(self.calls("synthesize"))
+
+    def test_deferred_synthesis_uses_only_selected_originals_and_preserves_the_vote(self):
+        self.install("agy")
+        self.env["PREFER_SQLITE"] = "1"
+        done = self.start(models=("codex:first", "claude:second", "agy:third"))
+        files = [Path(done[name]) for name in ("json", "html", "markdown")]
+        files.extend(Path(entry["source"]) for entry in done["entries"].values())
+        originals = {path: path.read_bytes() for path in files}
+        self.brief.unlink()
+        self.project.rmdir()
+        self.project = self.root / "other"
+        self.project.mkdir()
+        reopened = self.cli("show")
+        self.assertEqual(reopened["suggested_model"], "codex:first")
+        cmd = ["synthesize", "--session", done["session"], "--model", "claude:fourth", "--base", "E2",
+               "--include", "E1", "--ideas", "Use transactions.", "--instructions", "Keep the API.",
+               "--authorize-spend"]
+        updated = self.cli(*cmd)
+        call, = self.calls("synthesize")
+        self.assertEqual((call["tool"], call["model"]), ("claude", "fourth"))
+        prompt = call["prompt"]
+        self.assertEqual(prompt["brief"], self.plan)
+        self.assertEqual(prompt["selection"], dict(base="E2", include=["E1"], ideas="Use transactions.",
+                                                   instructions="Keep the API."))
+        self.assertEqual(prompt["originals"], {k: Path(done["entries"][k]["source"]).read_text()
+                                               for k in ("E2", "E1")})
+        self.assertEqual(set(prompt["critiques"]), {"E1", "E2"})
+        self.assertEqual([r["borrow"] for r in prompt["critiques"]["E1"]], ["Use transactions."] * 3)
+        self.assertNotIn("Use Log.", json.dumps(prompt))
+        self.assertFalse(Path(call["cwd"]).exists())
+        synthesis = updated["syntheses"]["S1"]
+        self.assertEqual(synthesis["selection"], prompt["selection"])
+        self.assertEqual(synthesis["model"], "claude:fourth")
+        attempt, = synthesis["attempts"]
+        self.assertEqual(attempt["usage"], {"input_tokens": 54})
+        self.assertGreater(attempt["seconds"], 0)
+        source = Path(synthesis["source"])
+        self.assertEqual(source.suffix, ".md")
+        self.assertIn("## Approach", source.read_text())
+        self.assertNotIn(source, originals)
+        self.assertEqual(self.cli("show")["syntheses"], updated["syntheses"])
+        self.assertEqual({path: path.read_bytes() for path in files}, originals)
+        self.assertEqual(len(self.calls("judge")), 3)
+        self.assertEqual(list(self.project.iterdir()), [])
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright Chromium")
+    def test_ui_synthesis_uses_only_selected_sources_and_frozen_images_in_order(self):
+        self.install()
+        self.hosts()
+        done = self.start(models=["codex:first", "claude:second", "codex:third"])
+        originals = {key: Path(entry["source"]).read_text() for key, entry in done["entries"].items()}
+        images = {key: Path(entry["screenshot"]).read_bytes() for key, entry in done["entries"].items()}
+        cmd = ["synthesize", "--session", done["session"], "--model", "claude:fourth", "--base", "E3",
+               "--include", "E1", "--ideas", "Use the list.", "--instructions", "", "--authorize-spend"]
+        no_image = self.log / "no-image"
+        no_image.touch()
+        self.assertIn("Ineligible", self.cli(*cmd, expected=2)["error"])
+        no_image.unlink()
+        synthesis = self.cli(*cmd)["syntheses"]["S1"]
+        call, = self.calls("synthesize")
+        self.assertEqual(call["screens"], [[1280, 800]] * 2)
+        self.assertEqual(call["hashes"], [hashlib.sha256(images[key]).hexdigest() for key in ("E3", "E1")])
+        self.assertEqual(call["prompt"]["originals"], {key: originals[key] for key in ("E3", "E1")})
+        self.assertIn("private source fourth", Path(synthesis["source"]).read_text())
+        self.assertEqual(Path(synthesis["source"]).suffixes, [".html", ".txt"])
+        self.assertTrue(Path(synthesis["screenshot"]).read_bytes().startswith(b"\x89PNG"))
+        self.assertEqual(self.cli("show")["syntheses"]["S1"], synthesis)
+        for key, entry in done["entries"].items():
+            self.assertEqual(Path(entry["source"]).read_text(), originals[key])
+            self.assertEqual(Path(entry["screenshot"]).read_bytes(), images[key])
+        self.assertEqual(len(self.calls("judge")), 3)
+        self.assertEqual(len(self.calls("refine")), 3)
+
+    def test_failed_synthesis_records_attempts_and_never_replaces_a_success(self):
+        self.install()
+        done = self.start()
+        cmd = ["synthesize", "--session", done["session"], "--model", "claude:second", "--base", "E1",
+               "--ideas", "Keep files.", "--instructions", "", "--authorize-spend"]
+        success = self.cli(*cmd)["syntheses"]["S1"]
+        original = Path(success["source"]).read_bytes()
+        transient = self.log / "error-synthesize-second"
+        transient.write_text("504 timeout")
+        failed = self.cli(*cmd, expected=2)
+        self.assertEqual(failed["failures"], {"S2": "Timeout."})
+        self.assertEqual(len(failed["syntheses"]["S2"]["attempts"]), 2)
+        self.env["METER_AFTER_ERROR"] = "1"
+        changed = self.cli(*cmd, expected=2)
+        self.assertIn("Billing changed", changed["failures"]["S3"])
+        self.assertEqual(len(changed["syntheses"]["S3"]["attempts"]), 1)
+        transient.unlink()
+        (self.log / "fault-synthesize-second").write_text('{"submission":"bad format"}')
+        invalid = self.cli(*cmd, expected=2)
+        self.assertIn("Markdown", invalid["failures"]["S4"])
+        reopened = self.cli("show")
+        self.assertEqual(reopened["stage"], "complete")
+        self.assertEqual(reopened["syntheses"]["S1"], success)
+        self.assertEqual(Path(success["source"]).read_bytes(), original)
+        for key in ("S2", "S3", "S4"):
+            record = reopened["syntheses"][key]
+            self.assertNotIn("source", record)
+            self.assertIn("error", record)
+            for attempt in record["attempts"]:
+                self.assertEqual(attempt["usage"], {"input_tokens": 54})
+                self.assertGreater(attempt["seconds"], 0)
+        self.assertEqual(len(self.calls("judge")), 2)
+        self.assertEqual(len(self.calls("synthesize")), 5)
+        self.assertEqual(self.cli("resume")["sessions"], [])
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright Chromium")
+    def test_synthesis_interruption_can_be_resolved_without_dispatch_or_reopening_judging(self):
+        self.install()
+        self.hosts()
+        done = self.start()
+        cmd = ["synthesize", "--session", done["session"]]
+        request = [sys.executable, self.entry, *cmd, "--model", "claude:second", "--base", "E1",
+                   "--ideas", "Use the list.", "--instructions", "", "--authorize-spend"]
+        for n in (1, 2):
+            env = dict(self.env, BLOCK="synthesize-second")
+            with subprocess.Popen(request, cwd=self.project, env=env) as process:
+                try:
+                    deadline = time.monotonic() + 20
+                    while len(list(self.log.glob("synthesize-*.json"))) < n:
+                        if time.monotonic() > deadline or process.poll() is not None:
+                            self.fail("Did not observe synthesis.")
+                        time.sleep(.05)
+                    if n == 2:
+                        process.send_signal(signal.SIGINT)
+                        (self.log / "release").touch()
+                        self.assertEqual(process.wait(timeout=10), 130)
+                finally:
+                    process.kill()
+            key = f"S{n}"
+            waiting = self.cli("show")["syntheses"][key]
+            self.assertEqual(waiting["pending_validation"], n == 2)
+            result = self.cli(*cmd, "--finish", key, expected=2 if n == 1 else 0)
+            record = result["syntheses"][key]
+            if n == 1:
+                self.assertIn("interrupted", record["error"])
+            else:
+                self.assertTrue(Path(record["screenshot"]).is_file())
+            self.assertEqual(result["stage"], "complete")
+            self.assertEqual(len(self.calls("synthesize")), n)
+            self.assertFalse(Path(self.calls("synthesize")[-1]["cwd"]).exists())
+        self.assertEqual(len(self.calls("judge")), 2)
+        self.assertEqual(self.cli("resume")["sessions"], [])
+
+    def test_declining_synthesis_leaves_a_joint_win_open_without_a_default(self):
+        self.install()
+        done = self.start()
+        self.assertEqual(done["winners"], ["E1", "E2"])
+        for result in (done, self.cli("show")):
+            self.assertIsNone(result["suggested_model"])
+            self.assertEqual(result["syntheses"], {})
+        self.assertFalse(self.calls("synthesize"))
+
     def test_both_judges_prefer_sqlite_including_its_author(self):
         self.install()
         self.env["PREFER_SQLITE"] = "1"
         done = self.start()
         result = json.loads(Path(done["json"]).read_text())
         self.assertEqual(done["winners"], ["E1"])
+        self.assertEqual(done["suggested_model"], "codex:first")
+        self.assertEqual(self.cli("show")["suggested_model"], "codex:first")
+        self.assertFalse(self.calls("synthesize"))
         self.assertEqual(result["points"], {"E1": 2, "E2": 0})
         self.assertEqual([vote["ranking"] for vote in result["ballots"]], [["E1", "E2"]] * 2)
 

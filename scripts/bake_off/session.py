@@ -31,11 +31,11 @@ def saved_sessions(base, pattern="*"):
 
 
 def browse(args):
-    selected = uuid.UUID(hex=args.session).hex if args.command == "show" and args.session is not None else None
+    selected = uuid.UUID(hex=args.session).hex if args.command != "list" and args.session is not None else None
     matches = {}
-    for directory, state in saved_sessions(storage_root() / "bake-off", f"*/{selected or '*'}"):
-        matches[directory] = dict(session=state["session"], project=state.get("project", directory.parent.name),
-                                  stage=state["stage"], objective=state["brief"]["objective"])
+    for directory, saved in saved_sessions(storage_root() / "bake-off", f"*/{selected or '*'}"):
+        matches[directory] = dict(session=saved["session"], project=saved.get("project", directory.parent.name),
+                                  stage=saved["stage"], objective=saved["brief"]["objective"])
     if not matches:
         if selected:
             raise ValueError("Session not found. Choose an ID from /bake-off list.")
@@ -43,16 +43,61 @@ def browse(args):
     if args.command == "list" or len(matches) > 1:
         return dict(sessions=list(matches.values()), message="Choose a session, then use show --session ID.")
     directory, summary = matches.popitem()
+    if args.command == "synthesize":
+        with locked(directory):
+            return synthesize(directory, json.loads((directory / "state.json").read_text()), args)
     if summary["stage"] == "complete":
         result = json.loads((directory / "results.json").read_text())
-        return dict(summary, **completion_summary(directory, result))
+        return dict(summary, **completion_summary(directory, result, saved))
     if summary["stage"] == "cancelled":
         return summary
     return dict(summary, message="Use /bake-off resume from the original project root to continue.")
 
 
-def roots():
-    project = Path.cwd().resolve()
+def synthesize(directory, state, args):
+    if state["stage"] != "complete":
+        raise ValueError("Only a complete bake-off can be synthesized.")
+    if args.preflight:
+        return preflight.inventory(state["brief"])
+    history = state.setdefault("syntheses", {})
+    _, work = roots(Path(state["project"]) if "project" in state else None)
+    if args.finish is not None:
+        key = args.finish
+        task = history.get(key)
+        if not task or "source" in task or "error" in task:
+            raise ValueError("Choose an unfinished synthesis from show.")
+        with workspace(state, work):
+            if "pending" in task:
+                if state["brief"]["mode"] == "ui":
+                    visual.environment(state["brief"])
+                finalize(directory, state, key, task)
+            else:
+                task["error"] = "Synthesis interrupted without a saved response."
+                for attempt in state["attempts"]:
+                    if attempt["slot"] == key and "seconds" not in attempt:
+                        attempt.update(error="interrupted", seconds=None)
+                save(directory, state)
+    else:
+        keys = [args.base, *args.include]
+        if len(set(keys)) != len(keys) or not set(keys).issubset(state["entries"]):
+            raise ValueError("Select distinct originals by entry ID.")
+        if not args.model or not (args.ideas or "").strip() or args.instructions is None:
+            raise ValueError("Choose a model, ideas and any extra instructions.")
+        report = preflight.authorize(state["brief"], [args.model], args.authorize_spend, synthesis=True)
+        selection = dict(base=args.base, include=args.include, ideas=args.ideas, instructions=args.instructions)
+        key = f"S{len(history) + 1}"
+        task = history[key] = dict(model=args.model, selection=selection)
+        with workspace(state, work) as scratch:
+            phase(directory, state, {key: task}, scratch, synthesis=report)
+    result = json.loads((directory / "results.json").read_text())
+    summary = completion_summary(directory, result, state)
+    if "error" in task:
+        summary["failures"] = {key: task["error"]}
+    return summary
+
+
+def roots(project=None):
+    project = (project or Path.cwd()).resolve()
     storage = storage_root()
     sessions = storage / "bake-off" / hashlib.sha256(os.fsencode(project)).hexdigest()
     work = storage / "bake-off-work"
@@ -86,7 +131,7 @@ def anonymize(source, identity):
 
 
 def accept(directory, state, key, task, answer, identity):
-    if state["stage"] == "judge":
+    if identity["stage"] == "judge":
         voting.validate(answer, task["labels"], state["brief"]["criteria"])
         task["ballot"] = answer
         return
@@ -96,7 +141,7 @@ def accept(directory, state, key, task, answer, identity):
         feedback, png = visual.capture(source, state["brief"], identity)
         if source and len(answer) != 1:
             feedback["errors"].append("Return only the submission field.")
-        if state["stage"] == "generate":
+        if identity["stage"] == "generate":
             task["feedback"] = feedback
             task["original"] = source
             if png:
@@ -109,7 +154,7 @@ def accept(directory, state, key, task, answer, identity):
         (directory / task["source"]).write_text(source, encoding="utf-8")
         (directory / task["screenshot"]).write_bytes(png)
         task.pop("initial_screenshot", None)
-        del task["original"]
+        task.pop("original", None)
         return
     if not isinstance(source, str) or len(answer) != 1:
         raise ValueError("Missing submission.")
@@ -139,14 +184,25 @@ def needs_call(stage, task):
     return "pending" not in task and "error" not in task and not is_complete(stage, task)
 
 
-def phase(directory, state, tasks, scratch):
-    stage = state["stage"]
+def phase(directory, state, tasks, scratch, *, synthesis=None):
+    stage = "synthesize" if synthesis else state["stage"]
+    while True:
+        dispatch(directory, state, tasks, scratch, stage)
+        retries = [task for task in tasks.values() if task.get("retrying")]
+        if not retries:
+            return
+        preflight.recheck(dict(state, providers=synthesis["providers"]) if synthesis else state, retries)
+        save(directory, state)
+
+
+def dispatch(directory, state, tasks, scratch, stage):
     interrupted = False
 
     def stop(signum, frame):
         nonlocal interrupted
         interrupted = True
-        print("Saving in-flight calls before pausing. Use resume to continue.", file=sys.stderr)
+        action = "show" if stage == "synthesize" else "resume"
+        print(f"Saving in-flight calls before pausing. Use {action} to check progress.", file=sys.stderr)
 
     with ExitStack() as stack, ThreadPoolExecutor(max_workers=len(tasks)) as pool:
         previous = signal.signal(signal.SIGINT, stop)
@@ -158,7 +214,7 @@ def phase(directory, state, tasks, scratch):
             if not needs_call(stage, task):
                 continue
             model = participants.model_for(task)
-            prompt, schema = participants.request(state, stage, task)
+            prompt, schema = participants.request(state, stage, task, directory)
             tool, name = model.split(":")
             attempt = dict(provider_cli.identity(tool, name), slot=key, stage=stage, usage=None,
                            started=time.time())
@@ -167,6 +223,8 @@ def phase(directory, state, tasks, scratch):
             images = []
             if stage == "judge" and state["brief"]["mode"] == "ui":
                 images = [directory / state["entries"][entry]["screenshot"] for entry in task["labels"].values()]
+            elif stage == "synthesize" and state["brief"]["mode"] == "ui":
+                images = [directory / state["entries"][entry]["screenshot"] for entry in prompt["originals"]]
             elif stage == "refine" and "initial_screenshot" in task:
                 images = [directory / task["initial_screenshot"]]
             future = pool.submit(participants.call, tool, name, stage, prompt, schema, images, scratch=scratch)
@@ -229,23 +287,26 @@ def start(package):
         return advance(directory, state, work)
 
 
-def advance(directory, state, work):
+@contextmanager
+def workspace(state, work):
     # Keep disposable participant inputs away from session records and the target project.
     scratch = work / uuid.UUID(hex=state["scratch"]).hex
     if scratch.exists():
         shutil.rmtree(scratch)
     scratch.mkdir(parents=True)
+    try:
+        yield scratch
+    finally:
+        shutil.rmtree(scratch)
+
+
+def advance(directory, state, work):
     entries = state["entries"]
     authors = {key: task["model"] for key, task in entries.items()}
-    try:
+    with workspace(state, work) as scratch:
         while True:
             tasks = state.get("slots", entries)
             phase(directory, state, tasks, scratch)
-            retries = [task for task in tasks.values() if task.get("retrying")]
-            if retries:
-                preflight.recheck(state, retries)
-                save(directory, state)
-                continue
             if any("error" in task for task in tasks.values()):
                 return status(state)
             if state["stage"] == "judge":
@@ -256,8 +317,6 @@ def advance(directory, state, work):
             else:
                 state.update(stage="judge", slots=dict(zip(entries, voting.schedule(authors))))
             save(directory, state)
-    finally:
-        shutil.rmtree(scratch)
     for draft in directory.glob("*-initial.png"):
         draft.unlink()
     slots = state["slots"].values()
@@ -266,7 +325,7 @@ def advance(directory, state, work):
                   changes=state.get("changes", []))
     save(directory, result, "results", indent=2)
     html, markdown = reports.render(result)
-    summary = completion_summary(directory, result)
+    summary = completion_summary(directory, result, state)
     Path(summary["html"]).write_text(html, encoding="utf-8")
     Path(summary["markdown"]).write_text(markdown, encoding="utf-8")
     state["stage"] = "complete"
@@ -274,10 +333,24 @@ def advance(directory, state, work):
     return summary
 
 
-def completion_summary(directory, result):
+def completion_summary(directory, result, state):
     entries = {key: {field: str(directory / entry[field]) for field in ("source", "screenshot") if field in entry}
                for key, entry in result["entries"].items()}
-    return dict(stage="complete", session=result["session"], winners=result["winners"], authors=result["authors"],
+    syntheses = {}
+    for key, task in state.get("syntheses", {}).items():
+        item = syntheses[key] = dict(model=task["model"], selection=task["selection"],
+                                     attempts=[a for a in state["attempts"] if a["slot"] == key])
+        if "error" in task:
+            item["error"] = task["error"]
+        elif "source" in task:
+            item["source"] = str(directory / task["source"])
+            if "screenshot" in task:
+                item.update(screenshot=str(directory / task["screenshot"]), feedback=task["feedback"])
+        else:
+            item["pending_validation"] = "pending" in task
+    winners = result["winners"]
+    return dict(stage="complete", session=result["session"], winners=winners, authors=result["authors"],
+                suggested_model=result["authors"][winners[0]] if len(winners) == 1 else None, syntheses=syntheses,
                 entries=entries, json=str(directory / "results.json"), html=str(directory / "report.html"),
                 markdown=str(directory / "report.md"))
 

@@ -1,5 +1,5 @@
 interface:
   display_name: "Bake-off"
-  short_description: "Compare written proposals or static screens by blind vote"
+  short_description: "Compare proposals or mockups by blind vote and combine ideas"
 policy:
   allow_implicit_invocation: false

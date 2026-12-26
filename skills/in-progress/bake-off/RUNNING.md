@@ -1,6 +1,6 @@
 # Running the beta
 
-Use Python 3.9+ on macOS or Linux and a full fork checkout linked by `scripts/link-skills.sh`. A copied skill folder lacks the orchestrator. Set `runner` to the absolute path of this skill's `scripts/bake-off.py`. For a new run, set `brief` to a private temporary JSON file outside the project. Run commands from the target project root except when browsing. Only the coordinator needs them.
+Use Python 3.9+ on macOS or Linux and a full fork checkout linked by `scripts/link-skills.sh`. A copied skill folder lacks the orchestrator. Set `runner` to the absolute path of this skill's `scripts/bake-off.py`. For a new run, set `brief` to a private temporary JSON file outside the project. Run commands from the target project root except when browsing or synthesizing. Only the coordinator needs them.
 
 ## Browse
 
@@ -77,7 +77,7 @@ Chromium captures the agreed viewport at 1x with the chosen appearance, the same
 
 Every UI contestant gets one fresh private refinement call, even for a valid draft. Calls run in parallel with ten minutes per participant. Each receives the approved brief, its own initial HTML and validation feedback, plus its screenshot when renderable. A missing draft gets feedback without an image. The launcher renders and checks the revised submissions under the same conditions. Only valid final screenshots freeze for judging. Any remaining blocking error stops the competition at `refine` as a contestant failure. A warning alone allows judging and stays in the entry’s `feedback`.
 
-The launcher shuffles the entries once and rotates them so each appears once in every position. Each judge receives an anonymous copy of every proposal in the prompt or every screenshot as a numbered attachment. Codex receives read-only PNG copies. Claude Code receives inline PNG blocks through streaming JSON. Judges get no HTML, author mapping or other ballots. Labels are local to that judge. The launcher saves the private order and mappings before dispatch. Keep the original files and private mappings out of any follow-up prompts.
+The launcher shuffles the entries once and rotates them so each appears once in every position. Each judge receives an anonymous copy of every proposal in the prompt or every screenshot as a numbered attachment. Codex receives read-only PNG copies. Claude Code receives inline PNG blocks through streaming JSON. Judges get no HTML, author mapping or other ballots. Labels are local to that judge. The launcher saves the private order and mappings before dispatch. Keep the original files and private mappings out of every judging prompt.
 
 The launcher uses fresh temporary directories, strips session markers and requests read-only Codex execution with shell, integrations, memory and web search disabled. Claude Code runs with safe and restricted modes, empty tools and MCP configuration, and session persistence off. Antigravity takes one streamed prompt per embedded server process with no resume, plan mode, a terminal sandbox, disabled slash commands, strict review and session-only [deny rules](https://antigravity.google/docs/permissions/) for files, commands, URLs and MCP. A tool step or a denied-action notice can invalidate a turn even on exit zero. No CLI flag here guarantees suppression of global context, history retention or managed integrations. A separate directory cannot guarantee read isolation. Provider enforcement, managed settings and retention may vary. Share only safe material. Writing style or indirect references can still suggest authorship.
 
@@ -88,6 +88,30 @@ Open `html` to compare entries side by side. Scroll across on smaller screens. S
 Each ballot records the judge's local label mapping alongside its ranking, reviews and nominations translated to stable entry IDs. Each review includes a critique per criterion and an idea to borrow or an explicit absence of distinctive ideas. Each criterion requires one nomination and reason.
 
 To reproduce `points`, award N minus rank for each of N entries on every ballot, starting at rank 1. For example, ABC, BCA and ABC give A and B 4 points each and C 1. A and B win jointly. Compare `first_choices` to see how judges split. The separate `criteria` counts show leaders and unanimity for each criterion.
+
+## Synthesis
+
+Use the completed session ID from the competition or from `show`, even from another project. Only after the user requests synthesis, check the current provider inventory without sending prompts.
+
+```sh
+python3 "$runner" synthesize --session "$id" --preflight
+```
+
+Review `providers` and `optional_synthesis_calls`. The completed result's `suggested_model` is the requested model of a sole winner, or null on a tie. Always get an explicit choice. Set `choice` to the chosen `provider:MODEL`, `ideas` to the selected ideas and `extra` to the extra instructions or an empty string. Substitute the user's stable entry IDs for the examples. Repeat `--include` for each additional original or omit it to use just the base.
+
+```sh
+python3 "$runner" synthesize --session "$id" --base E2 --include E1 --ideas "$ideas" --instructions "$extra" --model "$choice" --authorize-spend
+```
+
+The launcher rechecks eligibility and billing, then starts one fresh 15-minute call with the approved brief and submission instructions, selection, original sources and corresponding reviews. UI screenshots follow the same order, base first. A timeout or transient failure can add one retry under the same consent. The launcher validates the submitted Markdown or captures and checks the offline HTML locally. There is no further refinement call or vote.
+
+The command and `show` return `syntheses` alongside the original results. Each ID retains the selection, requested model and attempts with available identity, duration and usage. Link its `source` and any `screenshot`. Keep HTML source as text. Report warnings in `feedback`. A failed synthesis records an error and leaves prior artifacts and the complete verdict intact. Ask before starting any new call.
+
+After interruption, check `show`. If a synthesis has `pending_validation`, wait for any active process to finish and use its synthesis ID to resolve it locally. A true value means a saved response awaits validation. A false value means no response was saved and the attempt may have consumed allowance. This command never dispatches a call.
+
+```sh
+python3 "$runner" synthesize --session "$id" --finish S1
+```
 
 ## Resume
 

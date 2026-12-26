@@ -30,10 +30,19 @@ def main():
     resume.add_argument("--pause", action="store_true")
     resume.add_argument("--cancel", action="store_true")
     resume.add_argument("--continue", dest="drop_failed", action="store_true")
-    for command in (start, resume):
+    synthesis = commands.add_parser("synthesize", allow_abbrev=False)
+    synthesis.add_argument("--session", required=True)
+    synthesis.add_argument("--preflight", action="store_true", help="Check providers without dispatching")
+    synthesis.add_argument("--finish", metavar="ID", help="Resolve an interrupted synthesis locally")
+    synthesis.add_argument("--model")
+    synthesis.add_argument("--base", help="Stable entry ID")
+    synthesis.add_argument("--include", action="append", default=[], help="Additional original to share")
+    synthesis.add_argument("--ideas")
+    synthesis.add_argument("--instructions")
+    for command in (start, resume, synthesis):
         command.add_argument("--authorize-spend", action="store_true")
     args = parser.parse_args()
-    if args.command in ("list", "show"):
+    if args.command in ("list", "show", "synthesize"):
         return session.browse(args)
     if args.command == "resume":
         return session.resume(args)

@@ -238,7 +238,7 @@ def recheck(state, tasks):
             task["error"] = str(error)
 
 
-def distinct_choices(models):
+def distinct_choices(models, *, synthesis=False):
     choices = {}
     for model in models:
         tool, _, name = model.partition(":")
@@ -246,6 +246,8 @@ def distinct_choices(models):
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", name)):
             raise ValueError("Select an explicit provider:model.")
         choices[name.casefold()] = tool
+    if synthesis and len(models) == 1:
+        return choices
     if len(choices) < 2 or len(choices) != len(models):
         raise ValueError("Choose at least two distinct models without duplicates.")
     for alias in participants.CLAUDE_ALIASES:
@@ -255,8 +257,8 @@ def distinct_choices(models):
     return choices
 
 
-def authorize(brief, models, spend, *, outstanding_judges=None):
-    choices = distinct_choices(models)
+def authorize(brief, models, spend, *, outstanding_judges=None, synthesis=False):
+    choices = distinct_choices(models, synthesis=synthesis)
     if not spend:
         raise ValueError("Billing or overages uncertain. Obtain explicit spend authorization.")
     report = inventory(brief, choices)
