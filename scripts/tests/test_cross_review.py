@@ -100,8 +100,11 @@ if mode in ("authentication", "model-unavailable"):
     sys.exit(1)
 if mode == "timeout":
     time.sleep(5)
-print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
-    "structured_output": report, "modelUsage": {"stand-in-model": {}}, "usage": {"output_tokens": 42}}))
+envelope = {"type": "result", "subtype": "success", "is_error": False,
+            "structured_output": report, "modelUsage": {"stand-in-model": {"outputTokens": 42}}}
+if axis != "standards":
+    envelope["usage"] = {"output_tokens": 42}
+print(json.dumps(envelope))
 '''
 
 
@@ -183,6 +186,7 @@ class HandoffTests(unittest.TestCase):
                 "new.txt": "untracked implementation\n"})
             args = capture["args"]
             self.assertIn("--safe-mode", args)
+            self.assertEqual(args[args.index("--output-format") + 1], "json")
             self.assertEqual(args[args.index("--tools") + 1], "Read,Glob,Grep")
             self.assertIn("--strict-mcp-config", args)
             self.assertNotIn("--model", args)
@@ -193,6 +197,8 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(len({capture["prompt"]["criteria"] for capture in captures}), 3)
         self.assertEqual(result["reviews"]["spec"]["resolved_models"], ["stand-in-model"])
         self.assertEqual(result["reviews"]["spec"]["usage"], {"output_tokens": 42})
+        self.assertIsNone(result["reviews"]["standards"]["usage"])
+        self.assertEqual(result["reviews"]["standards"]["model_usage"], {"stand-in-model": {"outputTokens": 42}})
         self.assertTrue(self.run_cli("gate", "--session", str(self.session))["allowed"])
         self.assertEqual(status, self.git("status", "--porcelain"))
 

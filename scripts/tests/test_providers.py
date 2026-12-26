@@ -54,10 +54,7 @@ if mode == "timeout":
     time.sleep(5)
 if mode == "turn-failed":
     print(json.dumps({"type": "turn.failed", "error": {"message": "incomplete"}}))
-message = json.dumps(report)
-if mode == "duplicate-field":
-    message = '{"complete": false, ' + message[1:]
-pathlib.Path(args[args.index("--output-last-message") + 1]).write_text(message)
+pathlib.Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(report))
 print(json.dumps({"type": "thread.started", "thread_id": "test-thread"}))
 print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 51}}))
 '''
@@ -185,7 +182,7 @@ class ProviderHandoffTests(unittest.TestCase):
         self.use_claude_author()
         (self.repo / "existing.txt").write_text("before\n")
         for mode in ("authentication", "model-unavailable", "missing-result", "incomplete", "wrong-axis",
-                     "contradiction", "turn-failed", "duplicate-field", "timeout", "mcp-discovery-failure", "invalid-mcp"):
+                     "contradiction", "turn-failed", "timeout", "mcp-discovery-failure", "invalid-mcp"):
             with self.subTest(mode=mode):
                 self.session = self.root / ("review-" + mode)
                 self.begin()

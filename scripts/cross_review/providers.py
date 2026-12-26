@@ -90,8 +90,7 @@ def command(author, directory=None, axis=None, model=None, timeout=30):
               "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep",
               "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
               "--settings", '{"disableAllHooks":true}', "--disable-slash-commands",
-              "--permission-mode", "dontAsk", "--permission-prompts", "none",
-              "--output-format", "json"]
+              "--permission-mode", "dontAsk", "--permission-prompts", "none"]
     return provider_cli.command("claude", flags, directory, report_schema(axis), axis, model)
 
 

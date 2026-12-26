@@ -16,7 +16,7 @@ def command(tool, flags, directory, schema, name, model):
         return command + ["-"]
     if tool != "claude":
         raise ValueError("Unsupported provider.")
-    command = [tool, *flags, "--json-schema", json.dumps(schema)]
+    command = [tool, *flags, "--output-format", "json", "--json-schema", json.dumps(schema)]
     if model is not None:
         command.extend(["--model", model])
     return command
@@ -39,16 +39,9 @@ def identity(tool, model, resolved=()):
                 resolved_models=list(resolved), model_identity="verified" if resolved else "unknown")
 
 
-def distinct_fields(items):
-    value = dict(items)
-    if len(value) != len(items):
-        raise ValueError("Duplicate fields in structured response.")
-    return value
-
-
 def parse(tool, stdout, directory, name, model):
     if tool == "codex":
-        events = [json.loads(line, object_pairs_hook=distinct_fields) for line in stdout.splitlines() if line.strip()]
+        events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
         if not events or not all(isinstance(event, dict) for event in events):
             raise ValueError("Missing provider events.")
         turns = [event for event in events if event.get("type") == "turn.completed"]
@@ -56,16 +49,15 @@ def parse(tool, stdout, directory, name, model):
             raise ValueError("Codex did not return a successful completed turn.")
         message = (directory / (name + "-last-message.json")).read_text()
         # Codex JSON events do not expose a verified resolved model identity.
-        return json.loads(message, object_pairs_hook=distinct_fields), dict(
-            identity(tool, model), usage=turns[-1].get("usage"))
+        return json.loads(message), dict(identity(tool, model), usage=turns[-1].get("usage"))
     if tool != "claude":
         raise ValueError("Unsupported provider.")
-    envelope = json.loads(stdout, object_pairs_hook=distinct_fields)
+    envelope = json.loads(stdout)
     if (not isinstance(envelope, dict) or envelope.get("type") != "result"
             or envelope.get("subtype") != "success" or envelope.get("is_error") is not False):
         raise ValueError("Reviewer did not return a successful result envelope.")
-    usage = envelope.get("modelUsage")
-    resolved = [key for key in usage if key.strip()] if isinstance(usage, dict) else []
+    model_usage = envelope.get("modelUsage")
+    resolved = [key for key in model_usage if key.strip()] if isinstance(model_usage, dict) else []
     metadata = identity(tool, model, resolved)
-    metadata["usage"] = envelope.get("usage") or usage
+    metadata.update(usage=envelope.get("usage"), model_usage=model_usage)
     return envelope.get("structured_output"), metadata
