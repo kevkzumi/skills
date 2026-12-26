@@ -42,8 +42,10 @@ def main():
     for command in (start, resume, synthesis):
         command.add_argument("--authorize-spend", action="store_true")
     args = parser.parse_args()
-    if args.command in ("list", "show", "synthesize"):
+    if args.command in ("list", "show"):
         return session.browse(args)
+    if args.command == "synthesize":
+        return session.synthesize(args)
     if args.command == "resume":
         return session.resume(args)
     package = preflight.prepare(args.brief, args.approve)

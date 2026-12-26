@@ -23,29 +23,31 @@ def storage_root():
     return Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state"))
 
 
-def saved_sessions(base, pattern="*"):
+def session_files(base, pattern="*"):
     paths = (p for p in base.glob(f"{pattern}/state.json")
              if not (p.is_symlink() or p.parent.is_symlink() or p.parent.parent.is_symlink()))
-    for path in sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True):
-        yield path.parent, json.loads(path.read_text())
+    return sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def matching_sessions(session):
+    selected = uuid.UUID(hex=session).hex if session is not None else "*"
+    matches = session_files(storage_root() / "bake-off", f"*/{selected}")
+    if session is not None and not matches:
+        raise ValueError("Session not found. Choose an ID from /bake-off list.")
+    return matches
 
 
 def browse(args):
-    selected = uuid.UUID(hex=args.session).hex if args.command != "list" and args.session is not None else None
     matches = {}
-    for directory, saved in saved_sessions(storage_root() / "bake-off", f"*/{selected or '*'}"):
+    for path in matching_sessions(None if args.command == "list" else args.session):
+        directory, saved = path.parent, json.loads(path.read_text())
         matches[directory] = dict(session=saved["session"], project=saved.get("project", directory.parent.name),
                                   stage=saved["stage"], objective=saved["brief"]["objective"])
     if not matches:
-        if selected:
-            raise ValueError("Session not found. Choose an ID from /bake-off list.")
         return dict(sessions=[], message="No saved sessions. Start with /bake-off <objective>.")
     if args.command == "list" or len(matches) > 1:
         return dict(sessions=list(matches.values()), message="Choose a session, then use show --session ID.")
     directory, summary = matches.popitem()
-    if args.command == "synthesize":
-        with locked(directory):
-            return synthesize(directory, json.loads((directory / "state.json").read_text()), args)
     if summary["stage"] == "complete":
         result = json.loads((directory / "results.json").read_text())
         return dict(summary, **completion_summary(directory, result, saved))
@@ -54,7 +56,16 @@ def browse(args):
     return dict(summary, message="Use /bake-off resume from the original project root to continue.")
 
 
-def synthesize(directory, state, args):
+def synthesize(args):
+    matches = matching_sessions(args.session)
+    if len(matches) != 1:
+        raise ValueError("Choose a unique session ID from /bake-off list.")
+    path, = matches
+    with locked(path.parent):
+        return run_synthesis(path.parent, json.loads(path.read_text()), args)
+
+
+def run_synthesis(directory, state, args):
     if state["stage"] != "complete":
         raise ValueError("Only a complete bake-off can be synthesized.")
     if args.preflight:
@@ -73,9 +84,7 @@ def synthesize(directory, state, args):
                 finalize(directory, state, key, task)
             else:
                 task["error"] = "Synthesis interrupted without a saved response."
-                for attempt in state["attempts"]:
-                    if attempt["slot"] == key and "seconds" not in attempt:
-                        attempt.update(error="interrupted", seconds=None)
+                mark_interrupted(state, key)
                 save(directory, state)
     else:
         keys = [args.base, *args.include]
@@ -88,7 +97,7 @@ def synthesize(directory, state, args):
         key = f"S{len(history) + 1}"
         task = history[key] = dict(model=args.model, selection=selection)
         with workspace(state, work) as scratch:
-            phase(directory, state, {key: task}, scratch, synthesis=report)
+            phase(directory, state, {key: task}, scratch, synthesis_report=report)
     result = json.loads((directory / "results.json").read_text())
     summary = completion_summary(directory, result, state)
     if "error" in task:
@@ -184,14 +193,15 @@ def needs_call(stage, task):
     return "pending" not in task and "error" not in task and not is_complete(stage, task)
 
 
-def phase(directory, state, tasks, scratch, *, synthesis=None):
-    stage = "synthesize" if synthesis else state["stage"]
+def phase(directory, state, tasks, scratch, *, synthesis_report=None):
+    stage = "synthesize" if synthesis_report else state["stage"]
     while True:
         dispatch(directory, state, tasks, scratch, stage)
         retries = [task for task in tasks.values() if task.get("retrying")]
         if not retries:
             return
-        preflight.recheck(dict(state, providers=synthesis["providers"]) if synthesis else state, retries)
+        approval = dict(state, providers=synthesis_report["providers"]) if synthesis_report else state
+        preflight.recheck(approval, retries)
         save(directory, state)
 
 
@@ -416,6 +426,12 @@ def recover(state, tasks, failures, *, retry, replace, drop_failed):
         changes.append(change)
 
 
+def mark_interrupted(state, slot=None):
+    for attempt in state["attempts"]:
+        if "seconds" not in attempt and (slot is None or attempt["slot"] == slot):
+            attempt.update(error="interrupted", seconds=None)
+
+
 def resume(args):
     base, work = roots()
     spend = args.authorize_spend
@@ -464,12 +480,11 @@ def resume(args):
                 if "renderer" in report and report["renderer"] != state["renderer"]:
                     raise ValueError("Resume with the original Chromium version and capture settings.")
                 state.update(report)
-            for attempt in state["attempts"]:
-                if "seconds" not in attempt:
-                    attempt.update(error="interrupted", seconds=None)
+            mark_interrupted(state)
             save(directory, state)
             return advance(directory, state, work)
     if spend or actions:
         raise ValueError("Choose an incomplete session in this project.")
-    sessions = [status(state) for _, state in saved_sessions(base) if state["stage"] not in ("complete", "cancelled")]
+    saved = (json.loads(path.read_text()) for path in session_files(base))
+    sessions = [status(state) for state in saved if state["stage"] not in ("complete", "cancelled")]
     return {"sessions": sessions}
