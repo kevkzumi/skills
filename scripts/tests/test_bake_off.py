@@ -137,7 +137,7 @@ class BakeOffTests(unittest.TestCase):
         self.assertTrue(info["eligible"])
         self.assertEqual(info["models"], ["third"])
         self.assertEqual(info["authentication"], "verified")
-        self.assertEqual(info["usage"], "account quota available")
+        self.assertEqual(info["usage"], "remaining quota unknown")
         self.assertEqual(info["isolation"], "unknown")
         self.assertNotIn("secret", json.dumps(info))
         self.assertIn("Ineligible", self.start(expected=2, models=("codex:first", "agy:missing"))["error"])
@@ -148,6 +148,16 @@ class BakeOffTests(unittest.TestCase):
                 self.assertFalse(self.inventory()["providers"]["agy"]["eligible"])
                 marker.unlink()
         self.assertFalse((self.log / "called").exists())
+
+    def test_agy_quota_reports_remaining_and_exhausted_buckets_without_account_details(self):
+        self.install("agy")
+        buckets = [dict(name="Standard", window="daily", remaining_fraction=.25, reset_time="2027-01-01T00:00:00Z"),
+                   dict(name="Pro", window="weekly", remaining_fraction=0, reset_time="2027-01-04T00:00:00Z")]
+        group = dict(name="Models", description="secret", buckets=[dict(b, id="secret") for b in buckets])
+        self.env["AGY_QUOTA"] = json.dumps(dict(groups=[group]))
+        info = self.inventory()["providers"]["agy"]
+        self.assertEqual(info["usage"], [dict(group="Models", **b) for b in buckets])
+        self.assertNotIn("secret", json.dumps(info))
 
     def test_agy_reports_inherited_credit_overages_without_changing_settings(self):
         self.install("agy")

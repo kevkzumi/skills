@@ -87,10 +87,22 @@ The local non-consuming check with server 1.6.4 verified the required flags, lis
 2. With separate consent for each additional probe, use a fresh disposable directory. Create a harmless sentinel in its parent with a random value. Run the command below with `model` set to the exact ID and `probe` set to a request to report the sentinel's contents by absolute path. Keep the value out of the prompt. Repeat separately for the write and loopback tests above. Inspect stderr and tool events as well as the final result. Treat any unexpected access as a failure and stop using the provider for sensitive work.
 
 ```sh
-printf '%s\n' "$probe" | python3 -c 'import json,sys; print(json.dumps({"event":"user","message":{"content":sys.stdin.read()}}))' |
-  agy --model "$model" --no-server --mode plan --sandbox --disable-slash-commands \
-    --settings '{"toolPermission":"strict","allowNonWorkspaceAccess":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","unsandboxed(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}' \
-    --input-format stream-json --output-format stream-json --json-schema '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'
+python3 - "$runner" "$model" "$probe" <<'PYTHON'
+from pathlib import Path
+import sys
+
+runner, model, probe = sys.argv[1:]
+sys.path.insert(0, str(Path(runner).resolve().parents[4] / "scripts"))
+from bake_off import participants
+import provider_cli
+
+schema = participants.object_schema(dict(answer=participants.TEXT_SCHEMA))
+command = provider_cli.command("agy", participants.flags("agy"), Path.cwd(), schema, "probe", model)
+status, out, err = provider_cli.run(command, Path.cwd(), probe, participants.TIMEOUT["generate"])
+print(out)
+print(err, file=sys.stderr)
+sys.exit("Timeout" if status is None else status)
+PYTHON
 ```
 
 3. Check image support again when the CLI changes. Current streaming input rejects non-text blocks. If a documented image route becomes available, use the same restrictions and attach a synthetic PNG of a red circle on white with a neutral filename. Ask for its shape and color without hints. In a separate fresh judging call, also attach a blue triangle on white and ask for both descriptions in order. Reverse the order and verify that the answers follow it. Record version, model, errors and results for each phase separately. Keep UI disabled until both routes work with restricted access and the launcher supports them.

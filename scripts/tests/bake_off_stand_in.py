@@ -24,7 +24,8 @@ if tool == "agy":
         if (log / "logged-out").exists():
             print('{"status":"ERROR"}')
             sys.exit(1)
-        print('{"status":"SUCCESS","response":"secret"}')
+        print(json.dumps(dict(status="SUCCESS", response="secret",
+                              command=dict(data=json.loads(os.getenv("AGY_QUOTA", "{}"))))))
         sys.exit()
 if args == (["exec", "--help"] if tool == "codex" else ["--help"]):
     print("--model --json-schema --output-format --output-schema --output-last-message "

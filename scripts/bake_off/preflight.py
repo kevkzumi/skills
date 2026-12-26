@@ -95,10 +95,7 @@ def codex_models():
         return []
 
 
-def antigravity(result):
-    result.update(screenshots=dict(refine="unsupported", judge="unsupported"),
-                  limitation="Headless input accepts text only. The launcher requests denial of file access.",
-                  session="fresh process, embedded server, no resume, permission enforcement unverified")
+def inspect_antigravity_account(result):
     settings = Path.home() / ".gemini/antigravity-cli/settings.json"
     try:
         config = json.loads(settings.read_text())
@@ -109,6 +106,27 @@ def antigravity(result):
             result.update(method="API key" if config.get("modelProvider") == "gemini" else "Google Cloud",
                           billing="metered provider configured")
     except (OSError, ValueError, AttributeError):
+        pass
+
+    try:
+        code, usage = probe("agy", "usage", "--json")
+        report = json.loads(usage)
+        if code != 0 or report.get("status") != "SUCCESS":
+            return
+        result.update(authentication="verified", usage="remaining quota unknown")
+        quota = []
+        for group in report["command"]["data"]["groups"]:
+            for bucket in group["buckets"]:
+                fraction = bucket.get("remaining_fraction")
+                labels = dict(group=group["name"], name=bucket["name"], window=bucket["window"],
+                              reset_time=bucket["reset_time"])
+                if (type(fraction) not in (float, int) or not 0 <= fraction <= 1
+                        or not all(isinstance(v, str) for v in labels.values())):
+                    return
+                quota.append(dict(labels, remaining_fraction=fraction))
+        if quota:
+            result["usage"] = quota
+    except (ValueError, AttributeError, KeyError, TypeError):
         pass
 
 
@@ -150,7 +168,10 @@ def inspect(tool, mode, choices):
             elif visible:
                 result["models"].append(row["slug"])
     elif tool == "agy":
-        antigravity(result)
+        inspect_antigravity_account(result)
+        result["screenshots"] = dict.fromkeys(("refine", "judge"), result["image_route"])
+        if not image:
+            result["limitation"] = "Headless input accepts text only."
         if "stream-json" not in help_text:
             missing.append("stream-json")
         code, models = probe(tool, "models")
@@ -158,12 +179,6 @@ def inspect(tool, mode, choices):
             result["models"] = re.findall(r"^([A-Za-z0-9][A-Za-z0-9_./-]*)\t", models, re.M)
             if result["models"]:
                 result["availability"] = "verified"
-        try:
-            code, usage = probe(tool, "usage", "--json")
-            if code == 0 and json.loads(usage).get("status") == "SUCCESS":
-                result.update(authentication="verified", usage="account quota available")
-        except (ValueError, AttributeError):
-            pass
     else:
         result["models"] = re.findall("'(" + "|".join(CLAUDE_ALIASES) + ")'", help_text)
         try:

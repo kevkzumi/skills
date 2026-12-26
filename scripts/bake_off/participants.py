@@ -66,10 +66,7 @@ def call(tool, name, stage, prompt, schema):
     with tempfile.TemporaryDirectory(prefix="bake-off-") as workspace:
         directory = Path(workspace)
         command = provider_cli.command(tool, flags(tool), directory, schema, "response", name)
-        payload = json.dumps(prompt)
-        if tool == "agy":
-            payload = json.dumps(dict(event="user", message=dict(content=payload))) + "\n"
-        status, out, err = provider_cli.run(command, directory, payload, TIMEOUT[stage], env=env)
+        status, out, err = provider_cli.run(command, directory, json.dumps(prompt), TIMEOUT[stage], env=env)
         if status is None:
             raise provider_cli.ProviderError("Timeout.")
         if status != 0 and tool != "agy":

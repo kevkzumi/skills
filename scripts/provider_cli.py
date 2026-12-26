@@ -36,6 +36,8 @@ def command(tool, flags, directory, schema, name, model):
 
 
 def run(command, directory, payload, timeout, *, env=None):
+    if command[0] == "agy" and OUTPUT_FLAGS["agy"][0] in command:
+        payload = json.dumps(dict(event="user", message=dict(content=payload))) + "\n"
     process = subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
@@ -59,7 +61,7 @@ class ProviderError(ValueError):
         self.metadata = metadata or {}
 
 
-def antigravity(events, model):
+def parse_antigravity_events(events, model):
     result = events[-1].get("result")
     if (events[-1].get("event") != "result" or not isinstance(result, dict)
             or any(e.get("event") in ("result", "error") for e in events[:-1])):
@@ -86,7 +88,7 @@ def parse(tool, stdout, directory, name, model, *, object_pairs_hook=None):
         if not events or not all(isinstance(event, dict) for event in events):
             raise ValueError("Missing provider events.")
         if tool == "agy":
-            return antigravity(events, model)
+            return parse_antigravity_events(events, model)
         turns = [event for event in events if event.get("type") == "turn.completed"]
         if not turns or any(event.get("type") in ("error", "turn.failed") for event in events):
             raise ValueError("Codex did not return a successful completed turn.")
